@@ -1,59 +1,175 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, LockKeyhole, Mail, UserRound } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const registering = mode === "register";
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const email = String(form.get("email"));
+    const email = String(form.get("email")).trim();
     const password = String(form.get("password"));
+    const name = String(form.get("name") ?? "").trim();
+
+    if (registering && name.length < 2) {
+      setError("Please enter your full name (at least 2 characters).");
+      return;
+    }
+
     setBusy(true);
     setError("");
     try {
-      if (registering) await api.register(email, String(form.get("name")), password);
+      if (registering) await api.register(email, name, password);
       else await api.login(email, password);
-      toast.success(registering ? "Your account is ready." : "Welcome back.");
+      toast.success(registering ? "Your account is ready." : "Signed in.");
       router.push("/dashboard");
       router.refresh();
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "Unable to continue.";
-      setError(message);
-    } finally { setBusy(false); }
+      setError(reason instanceof Error ? reason.message : "Unable to continue.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <div className="mx-auto grid min-h-[calc(100vh-68px)] max-w-7xl items-center gap-8 px-4 py-10 sm:px-6 md:grid-cols-[.9fr_1.1fr] lg:px-8">
-      <div className="mx-auto w-full max-w-md animate-rise-in">
-        <p className="text-sm font-bold text-primary">{registering ? "A healthier routine starts here" : "Welcome back to CareSlot"}</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{registering ? "Create your account" : "Sign in to your account"}</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">{registering ? "Book and manage your clinic visits in one place." : "Your care plans and upcoming visits are right where you left them."}</p>
-        <Card className="mt-7 p-5 sm:p-7">
-          <form onSubmit={submit} className="space-y-4">
-            {registering && <label className="block"><span className="mb-1.5 block text-sm font-semibold">Full name</span><span className="relative block"><UserRound size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><Input required name="name" minLength={2} maxLength={160} autoComplete="name" placeholder="Your name" className="pl-10" /></span></label>}
-            <label className="block"><span className="mb-1.5 block text-sm font-semibold">Email address</span><span className="relative block"><Mail size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><Input required name="email" type="email" autoComplete="email" placeholder="you@example.com" className="pl-10" /></span></label>
-            <label className="block"><span className="mb-1.5 block text-sm font-semibold">Password</span><span className="relative block"><LockKeyhole size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><Input required name="password" type="password" minLength={registering ? 10 : 1} autoComplete={registering ? "new-password" : "current-password"} placeholder={registering ? "At least 10 characters" : "Your password"} className="pl-10" /></span>{registering && <span className="mt-1 block text-xs text-slate-500">Use at least 10 characters.</span>}</label>
-            {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
-            <Button className="w-full" disabled={busy}>{busy ? "Please wait…" : registering ? "Create account" : "Sign in"}<ArrowRight size={17} /></Button>
+    <div className="min-h-[calc(100svh-74px)] bg-background py-8 sm:py-12">
+      <div className="mx-auto grid max-w-6xl items-stretch gap-8 px-5 sm:px-8 md:grid-cols-12">
+        <div className="flex flex-col justify-center md:col-span-6 lg:col-span-5">
+          <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+            {registering ? "Create your patient account" : "Sign in to CareSlot"}
+          </h1>
+          <p className="mt-2.5 text-base text-muted-foreground">
+            {registering
+              ? "Book in-person clinic visits and manage reschedules in one place."
+              : "Access your upcoming visits, clinic schedules, or workspace."}
+          </p>
+
+          <form onSubmit={submit} className="mt-7 space-y-4 rounded-2xl border border-border bg-surface p-6 sm:p-7">
+            {registering && (
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-foreground">Full name</span>
+                <span className="relative block">
+                  <UserRound
+                    size={16}
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    required
+                    name="name"
+                    minLength={2}
+                    maxLength={160}
+                    autoComplete="name"
+                    placeholder="Sara Ahmed"
+                    className="bg-card pl-10"
+                  />
+                </span>
+              </label>
+            )}
+
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold text-foreground">Email address</span>
+              <span className="relative block">
+                <Mail
+                  size={16}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  required
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="sara@careslot.dev"
+                  className="bg-card pl-10"
+                />
+              </span>
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold text-foreground">Password</span>
+              <span className="relative block">
+                <LockKeyhole
+                  size={16}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  required
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  minLength={registering ? 10 : 1}
+                  autoComplete={registering ? "new-password" : "current-password"}
+                  placeholder={registering ? "At least 10 characters" : "Enter your password"}
+                  className="bg-card pl-10 pr-11"
+                  aria-describedby={registering ? "password-rule" : undefined}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </span>
+              {registering && (
+                <span id="password-rule" className="mt-1.5 block text-xs text-muted-foreground">
+                  Must be at least 10 characters long.
+                </span>
+              )}
+            </label>
+
+            {error && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800">
+                {error}
+              </p>
+            )}
+
+            <Button className="w-full" disabled={busy}>
+              {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}
+              <ArrowRight size={16} aria-hidden="true" />
+            </Button>
+
+            <p className="pt-2 text-center text-sm text-muted-foreground">
+              {registering ? "Already have an account?" : "New to CareSlot?"}{" "}
+              <Link className="font-semibold text-primary hover:underline" href={registering ? "/login" : "/register"}>
+                {registering ? "Sign in" : "Create an account"}
+              </Link>
+            </p>
           </form>
-          <p className="mt-5 text-center text-sm text-slate-600">{registering ? "Already have an account?" : "New to CareSlot?"} <Link className="font-semibold text-primary hover:underline" href={registering ? "/login" : "/register"}>{registering ? "Sign in" : "Create an account"}</Link></p>
-        </Card>
-      </div>
-      <div className="hidden min-h-[480px] overflow-hidden rounded-2xl border bg-cover bg-center md:block" role="img" aria-label="Doctor greeting a patient" style={{ backgroundImage: "linear-gradient(180deg, transparent 40%, rgba(12, 42, 57, .56)), url('https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=85')" }}>
-        <div className="flex h-full min-h-[480px] items-end p-8"><div className="max-w-sm text-white"><p className="text-sm font-semibold text-white/85">Care, with clarity</p><p className="mt-2 text-2xl font-bold leading-tight">Good care is easier when the next step is simple.</p></div></div>
+        </div>
+
+        <div className="relative hidden overflow-hidden rounded-3xl border border-border bg-surface md:col-span-6 md:block lg:col-span-7">
+          <Image
+            src="/images/clinic-consult-desk.jpg"
+            alt="Doctor seated in a calm modern clinic consultation office"
+            fill
+            sizes="(min-width: 768px) 50vw, 100vw"
+            className="object-cover"
+          />
+          <div className="absolute inset-x-4 bottom-4 rounded-2xl bg-white/95 p-7 text-foreground">
+            <h2 className="text-2xl font-bold leading-snug">
+              Clear schedules for patients, doctors, and clinic staff.
+            </h2>
+            <p className="mt-2 max-w-md text-sm text-muted-foreground">
+              Book real clinic openings in Asia/Karachi and track confirmations from your personal workspace.
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

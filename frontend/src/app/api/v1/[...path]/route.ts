@@ -17,9 +17,17 @@ async function proxy(request: NextRequest, context: Context): Promise<NextRespon
   const isAuth = ["auth/login", "auth/register", "auth/refresh"].includes(pathName);
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
 
+  const idempotencyKey = request.headers.get("Idempotency-Key");
+  const requestId = request.headers.get("X-Request-ID");
+
   const send = (token?: string) => fetch(endpoint, {
     method: request.method,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      ...(requestId ? { "X-Request-ID": requestId } : {}),
+    },
     body,
     cache: "no-store",
   });

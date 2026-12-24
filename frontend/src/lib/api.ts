@@ -1,4 +1,4 @@
-import type { ApiError, Appointment, Doctor, Slot, Specialty, TimeOff, User } from "@/lib/types";
+import type { ApiError, Appointment, AppointmentEvent, DaySlots, Doctor, Slot, Specialty, TimeOff, User } from "@/lib/types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
@@ -13,7 +13,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
+const json = (method: string, body?: unknown, extraHeaders?: Record<string, string>): RequestInit => ({
+  method,
+  body: body === undefined ? undefined : JSON.stringify(body),
+  headers: extraHeaders,
+});
 
 export const api = {
   me: () => request<User>("/auth/me"),
@@ -24,11 +28,19 @@ export const api = {
   doctors: (params = "") => request<Doctor[]>(`/doctors${params ? `?${params}` : ""}`),
   doctor: (id: string) => request<Doctor>(`/doctors/${id}`),
   slots: (id: string, day: string) => request<Slot[]>(`/doctors/${id}/slots?day=${day}`),
+  availabilityRange: (id: string, days = 7, startDay?: string) => {
+    const params = new URLSearchParams({ days: String(days) });
+    if (startDay) params.set("start_day", startDay);
+    return request<DaySlots[]>(`/doctors/${id}/availability-range?${params.toString()}`);
+  },
   appointments: (params = "") => request<Appointment[]>(`/appointments${params ? `?${params}` : ""}`),
-  book: (doctor_id: number, starts_at: string, reason: string) => request<Appointment>("/appointments", json("POST", { doctor_id, starts_at, reason })),
+  appointmentEvents: (id: number) => request<AppointmentEvent[]>(`/appointments/${id}/events`),
+  book: (doctor_id: number, starts_at: string, reason: string, idempotencyKey?: string) =>
+    request<Appointment>("/appointments", json("POST", { doctor_id, starts_at, reason }, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined)),
   cancel: (id: number) => request<Appointment>(`/appointments/${id}/cancel`, json("POST")),
-  reschedule: (id: number, doctor_id: number, starts_at: string, reason: string) => request<Appointment>(`/appointments/${id}/reschedule`, json("POST", { doctor_id, starts_at, reason })),
-  updateAppointment: (id: number, status: string) => request<{ status: string }>(`/doctor/appointments/${id}?new_status=${status}`, json("PATCH")),
+  reschedule: (id: number, doctor_id: number, starts_at: string, reason: string, idempotencyKey?: string) =>
+    request<Appointment>(`/appointments/${id}/reschedule`, json("POST", { doctor_id, starts_at, reason }, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined)),
+  updateAppointment: (id: number, status: string) => request<{ status: string }>(`/doctor/appointments/${id}`, json("PATCH", { status })),
   updateAdminAppointment: (id: number, status: string) => request<Appointment>(`/appointments/admin/${id}`, json("PATCH", { status })),
   saveAvailability: (rules: { weekday: number; start_time: string; end_time: string }[]) => request<void>("/doctor/availability", json("PUT", rules)),
   availability: () => request<{ weekday: number; start_time: string; end_time: string }[]>("/doctor/availability"),

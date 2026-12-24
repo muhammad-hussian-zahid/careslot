@@ -29,6 +29,11 @@ export interface Slot {
   ends_at: string;
 }
 
+export interface DaySlots {
+  day: string;
+  slots: Slot[];
+}
+
 export interface Appointment {
   id: number;
   doctor_id: number;
@@ -39,6 +44,18 @@ export interface Appointment {
   reason: string;
   doctor_name?: string;
   patient_name?: string;
+}
+
+export interface AppointmentEvent {
+  id: number;
+  appointment_id: number;
+  actor_id: number | null;
+  actor_role: string;
+  event_type: string;
+  from_status: string | null;
+  to_status: string;
+  note: string;
+  created_at: string;
 }
 
 export interface ApiError {

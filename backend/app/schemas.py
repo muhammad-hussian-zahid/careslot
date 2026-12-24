@@ -114,8 +114,19 @@ class SlotOut(BaseModel):
     ends_at: datetime
 
 
-class Page(BaseModel):
-    items: list[dict[str, object]]
-    total: int
-    page: int
-    page_size: int
+class DaySlotsOut(BaseModel):
+    day: date
+    slots: list[SlotOut]
+
+
+class AppointmentEventOut(BaseModel):
+    id: int
+    appointment_id: int
+    actor_id: int | None
+    actor_role: str
+    event_type: str
+    from_status: str | None
+    to_status: str
+    note: str
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)

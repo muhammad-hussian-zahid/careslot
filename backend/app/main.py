@@ -1,14 +1,23 @@
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
+import logging
+import time
+import uuid
+
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import appointments, auth, doctors, management
 from app.core.config import settings
+from app.core.database import get_db
+
+logger = logging.getLogger("careslot.api")
 
 app = FastAPI(title="CareSlot API", version="1.0.0")
 app.add_middleware(
@@ -16,9 +25,29 @@ app.add_middleware(
     allow_origins=[settings.frontend_origin],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
 app.state.limiter = auth.limiter
+
+
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    incoming_id = request.headers.get("X-Request-ID", "").strip()
+    request_id = incoming_id[:64] if incoming_id and incoming_id.isascii() else uuid.uuid4().hex
+    started = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - started) * 1000
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "%s %s status=%s duration_ms=%.2f request_id=%s",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+        request_id,
+    )
+    return response
 
 
 @app.exception_handler(RateLimitExceeded)
@@ -43,8 +72,12 @@ async def integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health(db: Session = Depends(get_db)) -> JSONResponse:
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        return JSONResponse(status_code=503, content={"status": "degraded", "database": "unavailable"})
+    return JSONResponse(status_code=200, content={"status": "ok", "database": "ok"})
 
 
 app.include_router(auth.router, prefix="/api/v1")

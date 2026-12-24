@@ -1,6 +1,6 @@
-from datetime import UTC, datetime
+from datetime import UTC
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -9,16 +9,30 @@ from app.core.database import get_db
 from app.core.security import hash_password
 from app.dependencies import require_roles
 from app.models import Appointment, DoctorProfile, Specialty, TimeOff, User, WeeklyAvailabilityRule
-from app.schemas import AvailabilityRuleInput, DoctorCreate, SpecialtyCreate, SpecialtyOut, TimeOffInput, TimeOffOut
+from app.schemas import (
+    AppointmentStatusUpdate,
+    AvailabilityRuleInput,
+    DoctorCreate,
+    SpecialtyCreate,
+    SpecialtyOut,
+    TimeOffInput,
+    TimeOffOut,
+)
+from app.services.appointments import transition_appointment_status
+from app.services.slots import validate_availability_rules
 
 router = APIRouter(tags=["management"])
 
 
+def _require_doctor_profile(user: User) -> DoctorProfile:
+    if user.doctor_profile is None:
+        raise HTTPException(409, "Doctor profile is missing")
+    return user.doctor_profile
+
+
 @router.get("/doctor/availability", response_model=list[AvailabilityRuleInput])
 def get_availability(db: Session = Depends(get_db), user: User = Depends(require_roles("doctor"))) -> list[WeeklyAvailabilityRule]:
-    profile = user.doctor_profile
-    if profile is None:
-        raise HTTPException(409, "Doctor profile is missing")
+    profile = _require_doctor_profile(user)
     return list(db.scalars(select(WeeklyAvailabilityRule).where(WeeklyAvailabilityRule.doctor_id == profile.id).order_by(WeeklyAvailabilityRule.weekday, WeeklyAvailabilityRule.start_time)).all())
 
 
@@ -26,9 +40,11 @@ def get_availability(db: Session = Depends(get_db), user: User = Depends(require
 def create_doctor(payload: DoctorCreate, db: Session = Depends(get_db), _: User = Depends(require_roles("admin"))) -> dict[str, int]:
     if db.get(Specialty, payload.specialty_id) is None:
         raise HTTPException(404, "Specialty not found")
-    if any(rule.end_time <= rule.start_time for rule in payload.availability_rules):
-        raise HTTPException(422, "Availability end time must be after start time")
-    user = User(email=payload.email.lower(), full_name=payload.full_name, password_hash=hash_password(payload.password), role="doctor")
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(422, "Full name must contain at least 2 non-space characters")
+    validate_availability_rules(payload.availability_rules)
+    user = User(email=payload.email.lower(), full_name=full_name, password_hash=hash_password(payload.password), role="doctor")
     db.add(user)
     try:
         db.flush()
@@ -82,8 +98,7 @@ def replace_doctor_availability(
     profile = db.get(DoctorProfile, doctor_id)
     if profile is None:
         raise HTTPException(404, "Doctor not found")
-    if not rules or any(rule.end_time <= rule.start_time for rule in rules):
-        raise HTTPException(422, "Choose at least one valid weekly availability period")
+    validate_availability_rules(rules)
     db.query(WeeklyAvailabilityRule).filter(WeeklyAvailabilityRule.doctor_id == profile.id).delete()
     db.add_all([WeeklyAvailabilityRule(doctor_id=profile.id, **rule.model_dump()) for rule in rules])
     db.commit()
@@ -91,7 +106,10 @@ def replace_doctor_availability(
 
 @router.post("/admin/specialties", response_model=SpecialtyOut, status_code=201)
 def create_specialty(payload: SpecialtyCreate, db: Session = Depends(get_db), _: User = Depends(require_roles("admin"))) -> Specialty:
-    specialty = Specialty(name=payload.name.strip(), description=payload.description)
+    name = payload.name.strip()
+    if len(name) < 2:
+        raise HTTPException(422, "Specialty name must contain at least 2 non-space characters")
+    specialty = Specialty(name=name, description=payload.description)
     db.add(specialty)
     try:
         db.commit()
@@ -115,12 +133,8 @@ def delete_specialty(specialty_id: int, db: Session = Depends(get_db), _: User =
 
 @router.put("/doctor/availability", status_code=204)
 def replace_availability(rules: list[AvailabilityRuleInput], db: Session = Depends(get_db), user: User = Depends(require_roles("doctor"))) -> None:
-    profile = user.doctor_profile
-    if profile is None:
-        raise HTTPException(409, "Doctor profile is missing")
-    for rule in rules:
-        if rule.end_time <= rule.start_time:
-            raise HTTPException(422, "Availability end time must be after start time")
+    profile = _require_doctor_profile(user)
+    validate_availability_rules(rules)
     db.query(WeeklyAvailabilityRule).filter(WeeklyAvailabilityRule.doctor_id == profile.id).delete()
     db.add_all([WeeklyAvailabilityRule(doctor_id=profile.id, **rule.model_dump()) for rule in rules])
     db.commit()
@@ -130,9 +144,7 @@ def replace_availability(rules: list[AvailabilityRuleInput], db: Session = Depen
 def add_time_off(payload: TimeOffInput, db: Session = Depends(get_db), user: User = Depends(require_roles("doctor"))) -> dict[str, int]:
     if payload.starts_at.tzinfo is None or payload.ends_at.tzinfo is None or payload.ends_at <= payload.starts_at:
         raise HTTPException(422, "Time off requires timezone-aware timestamps and a positive duration")
-    profile = user.doctor_profile
-    if profile is None:
-        raise HTTPException(409, "Doctor profile is missing")
+    profile = _require_doctor_profile(user)
     item = TimeOff(doctor_id=profile.id, starts_at=payload.starts_at.astimezone(UTC), ends_at=payload.ends_at.astimezone(UTC), reason=payload.reason)
     db.add(item)
     db.commit()
@@ -142,29 +154,34 @@ def add_time_off(payload: TimeOffInput, db: Session = Depends(get_db), user: Use
 
 @router.get("/doctor/time-off", response_model=list[TimeOffOut])
 def get_time_off(db: Session = Depends(get_db), user: User = Depends(require_roles("doctor"))) -> list[TimeOff]:
-    profile = user.doctor_profile
-    if profile is None:
-        raise HTTPException(409, "Doctor profile is missing")
+    profile = _require_doctor_profile(user)
     return list(db.scalars(select(TimeOff).where(TimeOff.doctor_id == profile.id).order_by(TimeOff.starts_at)).all())
 
 
 @router.delete("/doctor/time-off/{time_off_id}", status_code=204)
 def delete_time_off(time_off_id: int, db: Session = Depends(get_db), user: User = Depends(require_roles("doctor"))) -> None:
-    profile = user.doctor_profile
+    profile = _require_doctor_profile(user)
     item = db.get(TimeOff, time_off_id)
-    if item is None or profile is None or item.doctor_id != profile.id:
+    if item is None or item.doctor_id != profile.id:
         raise HTTPException(404, "Time-off block not found")
     db.delete(item)
     db.commit()
 
 
 @router.patch("/doctor/appointments/{appointment_id}")
-def update_appointment_status(appointment_id: int, new_status: str, db: Session = Depends(get_db), user: User = Depends(require_roles("doctor"))) -> dict[str, str]:
-    if new_status not in {"confirmed", "completed", "no_show", "cancelled"}:
+def update_appointment_status(
+    appointment_id: int,
+    new_status: str | None = Query(default=None),
+    payload: AppointmentStatusUpdate | None = Body(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("doctor")),
+) -> dict[str, str]:
+    target_status = payload.status if payload is not None else new_status
+    if target_status not in {"confirmed", "completed", "no_show", "cancelled"}:
         raise HTTPException(422, "Invalid appointment status")
+    profile = _require_doctor_profile(user)
     appointment = db.get(Appointment, appointment_id)
-    if appointment is None or user.doctor_profile is None or appointment.doctor_id != user.doctor_profile.id:
+    if appointment is None or appointment.doctor_id != profile.id:
         raise HTTPException(404, "Appointment not found")
-    appointment.status = new_status
-    db.commit()
-    return {"status": new_status}
+    updated = transition_appointment_status(db, appointment, target_status, user)
+    return {"status": updated.status}

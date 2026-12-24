@@ -1,7 +1,6 @@
-from datetime import date, datetime, time
-from typing import Any
+from datetime import datetime, time
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, Time, UniqueConstraint, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, Time, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -42,7 +41,11 @@ class DoctorProfile(Base):
 
 class WeeklyAvailabilityRule(Base):
     __tablename__ = "weekly_availability_rules"
-    __table_args__ = (CheckConstraint("weekday BETWEEN 0 AND 6"), CheckConstraint("end_time > start_time"))
+    __table_args__ = (
+        CheckConstraint("weekday BETWEEN 0 AND 6"),
+        CheckConstraint("end_time > start_time"),
+        Index("ix_weekly_availability_doctor_weekday", "doctor_id", "weekday"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     doctor_id: Mapped[int] = mapped_column(ForeignKey("doctor_profiles.id", ondelete="CASCADE"), index=True)
@@ -53,6 +56,10 @@ class WeeklyAvailabilityRule(Base):
 
 class TimeOff(Base):
     __tablename__ = "time_off"
+    __table_args__ = (
+        CheckConstraint("ends_at > starts_at"),
+        Index("ix_time_off_doctor_range", "doctor_id", "starts_at", "ends_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     doctor_id: Mapped[int] = mapped_column(ForeignKey("doctor_profiles.id", ondelete="CASCADE"), index=True)
@@ -63,7 +70,11 @@ class TimeOff(Base):
 
 class Appointment(Base):
     __tablename__ = "appointments"
-    __table_args__ = (CheckConstraint("ends_at > starts_at"),)
+    __table_args__ = (
+        CheckConstraint("ends_at > starts_at"),
+        Index("ix_appointments_doctor_status_starts", "doctor_id", "status", "starts_at"),
+        Index("ix_appointments_patient_status_starts", "patient_id", "status", "starts_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     doctor_id: Mapped[int] = mapped_column(ForeignKey("doctor_profiles.id"), index=True)
@@ -77,12 +88,42 @@ class Appointment(Base):
     patient: Mapped[User] = relationship(foreign_keys=[patient_id])
 
     @property
-    def doctor_name(self) -> str:
-        return self.doctor_profile.user.full_name
+    def doctor_name(self) -> str | None:
+        return self.doctor_profile.user.full_name if self.doctor_profile and self.doctor_profile.user else None
 
     @property
-    def patient_name(self) -> str:
-        return self.patient.full_name
+    def patient_name(self) -> str | None:
+        return self.patient.full_name if self.patient else None
+
+
+class AppointmentEvent(Base):
+    __tablename__ = "appointment_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    appointment_id: Mapped[int] = mapped_column(ForeignKey("appointments.id", ondelete="CASCADE"), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    actor_role: Mapped[str] = mapped_column(String(20))
+    event_type: Mapped[str] = mapped_column(String(30))
+    from_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (UniqueConstraint("user_id", "scope", "key", name="uq_idempotency_user_scope_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(String(64))
+    key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(20), default="in_progress")
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class RefreshToken(Base):
