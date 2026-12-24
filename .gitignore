@@ -13,3 +13,5 @@ coverage/
 dist/
 *.log
 *.tsbuildinfo
+# Local agent skills (not part of the app)
+Skills/
