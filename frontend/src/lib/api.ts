@@ -1,13 +1,43 @@
 import type { ApiError, Appointment, AppointmentEvent, DaySlots, Doctor, Slot, Specialty, TimeOff, User } from "@/lib/types";
 
+/** An API failure with its HTTP status, so callers can react to 401/403 without parsing messages. */
+export class RequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "RequestError";
+  }
+}
+
+export function errorMessage(reason: unknown, fallback: string): string {
+  return reason instanceof Error && reason.message ? reason.message : fallback;
+}
+
+export function isUnauthenticated(reason: unknown): boolean {
+  return reason instanceof RequestError && reason.status === 401;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+  } catch {
+    throw new RequestError("Can't reach CareSlot. Check your connection and try again.", 0);
+  }
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as ApiError;
-    throw new Error(body.error?.message ?? "Something went wrong. Please try again.");
+    let message = body.error?.message;
+    const details = body.error?.details;
+    if (body.error?.code === "validation_error" && Array.isArray(details) && details[0]?.msg) {
+      const field = Array.isArray(details[0].loc) ? details[0].loc.at(-1) : undefined;
+      message = `${typeof field === "string" ? `${field.replace(/_/g, " ")}: ` : ""}${String(details[0].msg).replace(/^Value error, /, "")}`;
+    }
+    throw new RequestError(
+      typeof message === "string" && message ? message : "Something went wrong. Please try again.",
+      response.status,
+    );
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -21,6 +51,8 @@ const json = (method: string, body?: unknown, extraHeaders?: Record<string, stri
 
 export const api = {
   me: () => request<User>("/auth/me"),
+  /** Current user or null; never fails with 401 when signed out. */
+  session: () => request<{ user: User | null }>("/auth/session").then((body) => body.user),
   login: (email: string, password: string) => request<{ user: User }>("/auth/login", json("POST", { email, password })),
   register: (email: string, full_name: string, password: string) => request<{ user: User }>("/auth/register", json("POST", { email, full_name, password })),
   logout: () => request<void>("/auth/logout", json("POST")),

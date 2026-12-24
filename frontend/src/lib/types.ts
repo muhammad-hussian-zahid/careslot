@@ -59,7 +59,7 @@ export interface AppointmentEvent {
 }
 
 export interface ApiError {
-  error?: { code: string; message: string; details?: unknown };
+  error?: { code: string; message: string; details?: { loc?: (string | number)[]; msg?: string }[] };
 }
 
 export interface TimeOff {

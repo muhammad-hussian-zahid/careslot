@@ -1,38 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
-import type { DaySlots, Doctor } from "@/lib/types";
-import { Button } from "@/components/ui/button";
+import { api, errorMessage, isUnauthenticated } from "@/lib/api";
+import {
+  addDaysIso,
+  clinicTodayIso,
+  formatDayMonth,
+  formatLongDay,
+  formatTime,
+  formatWeekdayShort,
+  initials,
+  newIdempotencyKey,
+} from "@/lib/format";
+import type { DaySlots, Doctor, User } from "@/lib/types";
+import { Button, ButtonArrow } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-function clinicDateIso(offsetDays = 0): string {
-  const target = new Date(Date.now() + offsetDays * 86400000);
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi" }).format(target);
-}
-
-function addDaysIso(isoDate: string, delta: number): string {
-  const base = new Date(`${isoDate}T12:00:00+05:00`);
-  const next = new Date(base.getTime() + delta * 86400000);
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi" }).format(next);
-}
-
-function formatDayPill(isoDate: string) {
-  const d = new Date(`${isoDate}T12:00:00+05:00`);
-  return {
-    weekday: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "Asia/Karachi" }).format(d),
-    dayNum: new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "Asia/Karachi" }).format(d),
-  };
-}
+import { Skeleton } from "@/components/workspace";
 
 export function DoctorBooking({ id }: { id: string }) {
   const router = useRouter();
-  const todayIso = useMemo(() => clinicDateIso(0), []);
+  const [todayIso] = useState(() => clinicTodayIso());
   const [doctor, setDoctor] = useState<Doctor | null>(null);
+  const [doctorError, setDoctorError] = useState("");
+  const [viewer, setViewer] = useState<User | null | undefined>(undefined);
   const [windowStart, setWindowStart] = useState(todayIso);
   const [rangeDays, setRangeDays] = useState<DaySlots[]>([]);
   const [selectedDay, setSelectedDay] = useState(todayIso);
@@ -41,16 +35,23 @@ export function DoctorBooking({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [loadingRange, setLoadingRange] = useState(true);
   const [busy, setBusy] = useState(false);
-
   const intentRef = useRef<{ signature: string; key: string } | null>(null);
+  const selectedDayRef = useRef(selectedDay);
+  selectedDayRef.current = selectedDay;
 
   useEffect(() => {
+    let active = true;
     api
       .doctor(id)
-      .then(setDoctor)
-      .catch((reasonErr) =>
-        setError(reasonErr instanceof Error ? reasonErr.message : "Doctor not found."),
-      );
+      .then((data) => active && setDoctor(data))
+      .catch((reason) => active && setDoctorError(errorMessage(reason, "We couldn't find this doctor.")));
+    api
+      .session()
+      .then((user) => active && setViewer(user))
+      .catch(() => active && setViewer(null));
+    return () => {
+      active = false;
+    };
   }, [id]);
 
   useEffect(() => {
@@ -59,158 +60,136 @@ export function DoctorBooking({ id }: { id: string }) {
     setError("");
     api
       .availabilityRange(id, 7, windowStart)
-      .then((daysData) => {
+      .then((days) => {
         if (!active) return;
-        setRangeDays(daysData);
+        setRangeDays(days);
         setSelectedSlot("");
-        const currentMatch = daysData.find((d) => d.day === selectedDay);
-        if (!currentMatch) {
-          const firstWithSlots = daysData.find((d) => d.slots.length > 0) ?? daysData[0];
-          if (firstWithSlots) setSelectedDay(firstWithSlots.day);
-        } else if (currentMatch.slots.length === 0) {
-          const firstOpen = daysData.find((d) => d.slots.length > 0);
+        const current = days.find((d) => d.day === selectedDayRef.current);
+        if (!current || current.slots.length === 0) {
+          const firstOpen = days.find((d) => d.slots.length > 0) ?? days[0];
           if (firstOpen) setSelectedDay(firstOpen.day);
         }
       })
-      .catch((reasonErr) => {
-        if (active) {
-          setError(reasonErr instanceof Error ? reasonErr.message : "Unable to load available times.");
-        }
-      })
-      .finally(() => {
-        if (active) setLoadingRange(false);
-      });
+      .catch((reason) => active && setError(errorMessage(reason, "Unable to load open times.")))
+      .finally(() => active && setLoadingRange(false));
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, windowStart]);
 
-  const activeDayData = rangeDays.find((item) => item.day === selectedDay);
-  const slots = activeDayData?.slots ?? [];
-  const prettySelectedDate = useMemo(
-    () =>
-      new Intl.DateTimeFormat("en", {
-        weekday: "long",
-        month: "long",
-        day: "numeric",
-        timeZone: "Asia/Karachi",
-      }).format(new Date(`${selectedDay}T12:00:00+05:00`)),
-    [selectedDay],
-  );
+  const loginHref = `/login?next=${encodeURIComponent(`/doctors/${id}`)}`;
 
   async function book() {
     if (!doctor || !selectedSlot) return;
-    const signature = `${doctor.id}:${selectedSlot}:${reason.trim()}`;
-    if (!intentRef.current || intentRef.current.signature !== signature) {
-      intentRef.current = {
-        signature,
-        key:
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `book-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      };
+    if (viewer === null) {
+      router.push(loginHref);
+      return;
     }
+    const signature = `${doctor.id}:${selectedSlot}:${reason.trim()}`;
+    if (intentRef.current?.signature !== signature) intentRef.current = { signature, key: newIdempotencyKey("book") };
 
     setBusy(true);
     setError("");
     try {
-      await api.book(doctor.id, selectedSlot, reason, intentRef.current.key);
-      toast.success("Appointment requested. You can track confirmation in your schedule.");
+      await api.book(doctor.id, selectedSlot, reason.trim(), intentRef.current.key);
+      toast.success(`Requested ${formatTime(selectedSlot)} on ${formatLongDay(selectedDay)}. You'll see it confirmed in My appointments.`);
       router.push("/appointments");
-    } catch (reasonErr) {
-      const message = reasonErr instanceof Error ? reasonErr.message : "Unable to book this time.";
-      setError(message);
-      if (message.toLowerCase().includes("authentication")) {
-        router.push("/login");
+    } catch (reason) {
+      if (isUnauthenticated(reason)) {
+        router.push(loginHref);
+        return;
       }
+      setError(errorMessage(reason, "Unable to book this time."));
     } finally {
       setBusy(false);
     }
   }
 
-  if (!doctor && !error) {
+  if (doctorError) {
     return (
-      <div className="mx-auto max-w-6xl px-5 py-12 sm:px-8">
-        <div className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
-          <div className="h-72 rounded-lg bg-surface" />
-          <div className="h-96 rounded-lg bg-surface" />
+      <div className="mx-auto flex min-h-[60svh] max-w-xl flex-col items-start justify-center px-5 py-16 sm:px-8">
+        <h1 className="text-3xl font-bold tracking-tight text-foreground">This doctor isn&apos;t available</h1>
+        <p className="mt-3 text-base text-muted-foreground">{doctorError} They may no longer take bookings online.</p>
+        <Button asChild className="mt-7">
+          <Link href="/doctors">
+            <ArrowLeft size={16} aria-hidden="true" />
+            See all doctors
+          </Link>
+        </Button>
+      </div>
+    );
+  }
+
+  if (!doctor) {
+    return (
+      <div className="mx-auto max-w-6xl px-5 py-12 sm:px-8" aria-busy="true" aria-label="Loading doctor">
+        <div className="grid gap-6 lg:grid-cols-[0.82fr_1.18fr]">
+          <Skeleton className="h-80 rounded-3xl" />
+          <Skeleton className="h-[28rem] rounded-3xl" />
         </div>
       </div>
     );
   }
 
-  if (!doctor && error) {
-    return (
-      <div className="mx-auto max-w-4xl px-5 py-14 sm:px-8">
-        <Link href="/doctors" className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
-          <ArrowLeft size={16} aria-hidden="true" />
-          Back to clinicians
-        </Link>
-        <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-800" role="alert">
-          {error}
-        </div>
-      </div>
-    );
-  }
-
-  if (!doctor) return null;
-
+  const slots = rangeDays.find((item) => item.day === selectedDay)?.slots ?? [];
+  const days = loadingRange ? Array.from({ length: 7 }, (_, i) => ({ day: addDaysIso(windowStart, i), slots: [] })) : rangeDays;
   const canGoPrev = windowStart > todayIso;
+  const signedOut = viewer === null;
+  const wrongRole = viewer != null && viewer.role !== "patient";
 
   return (
-    <div className="min-h-[80svh] bg-background py-8 sm:py-12">
+    <div className="min-h-[80svh] bg-background pb-20 pt-6 sm:pt-10">
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
         <Link
           href="/doctors"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"
+          className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"
         >
           <ArrowLeft size={16} aria-hidden="true" />
-          All clinicians
+          All doctors
         </Link>
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[0.82fr_1.18fr] lg:items-start">
-          <aside className="rounded-2xl border border-border bg-surface p-6">
-            <span className="inline-block rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary">
-              {doctor.specialty_name}
-            </span>
-            <h1 className="mt-3 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-              {doctor.full_name}
-            </h1>
-            <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">
-              {doctor.bio || "Experienced clinician focused on unhurried, thorough in-person consultations."}
+        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] lg:items-start">
+          <aside className="rounded-3xl bg-[#e2ecf5] p-6 sm:p-8 lg:sticky lg:top-24">
+            <div className="grid size-16 place-items-center rounded-2xl bg-primary text-xl font-bold text-primary-foreground" aria-hidden="true">
+              {initials(doctor.full_name)}
+            </div>
+            <h1 className="mt-5 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">{doctor.full_name}</h1>
+            <p className="mt-1 text-base font-semibold text-primary">{doctor.specialty_name}</p>
+            <p className="mt-4 text-base leading-relaxed text-foreground">
+              {doctor.bio || "In-person consultations with time to talk through your symptoms and next steps."}
             </p>
 
-            <dl className="mt-6 space-y-3 border-t border-border pt-5 text-sm">
-              <div className="flex items-center gap-3 text-foreground">
-                <Clock3 size={16} className="shrink-0 text-primary" aria-hidden="true" />
-                <span className="tabular-nums">{doctor.consultation_minutes} minute consultation</span>
-              </div>
-              <div className="flex items-center gap-3 text-foreground">
-                <CalendarDays size={16} className="shrink-0 text-primary" aria-hidden="true" />
-                <span>In-person clinic · Asia/Karachi</span>
-              </div>
-              <div className="flex items-start gap-3 text-muted-foreground">
-                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-                <span>Cancel or reschedule online anytime more than 2 hours before the visit.</span>
-              </div>
-            </dl>
+            <ul className="mt-6 space-y-3 rounded-2xl bg-white/70 p-5 text-sm">
+              <li className="flex items-center gap-3 text-foreground">
+                <Clock3 size={17} className="shrink-0 text-primary" aria-hidden="true" />
+                <span className="tabular-nums">{doctor.consultation_minutes}-minute visit</span>
+              </li>
+              <li className="flex items-center gap-3 text-foreground">
+                <CalendarDays size={17} className="shrink-0 text-primary" aria-hidden="true" />
+                <span>In person, clinic time (Asia/Karachi)</span>
+              </li>
+              <li className="flex items-start gap-3 text-foreground">
+                <ShieldCheck size={17} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>Reschedule or cancel online up to 2 hours before</span>
+              </li>
+            </ul>
           </aside>
 
-          <section className="rounded-2xl border border-border bg-surface p-5 sm:p-7" aria-label="Appointment scheduling">
-            <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <section className="rounded-3xl bg-surface p-5 sm:p-8" aria-labelledby="schedule-heading">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="text-xl font-bold text-foreground">Choose a day and time</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Live clinic availability shown across the next 7 days.
-                </p>
+                <h2 id="schedule-heading" className="text-2xl font-bold tracking-tight text-foreground">
+                  Choose a time
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">Open times for the next 7 days.</p>
               </div>
-              <label className="block w-full sm:w-44">
-                <span className="mb-1 block text-xs font-semibold text-muted-foreground">Jump to date</span>
+              <label className="block w-full sm:w-48">
+                <span className="mb-1 block text-sm font-semibold text-foreground">Go to date</span>
                 <Input
                   type="date"
                   min={todayIso}
                   value={selectedDay}
+                  className="bg-card"
                   onChange={(event) => {
                     const picked = event.target.value;
                     if (!picked || picked < todayIso) return;
@@ -221,8 +200,8 @@ export function DoctorBooking({ id }: { id: string }) {
               </label>
             </div>
 
-            <div className="mt-5 flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-foreground">{prettySelectedDate}</p>
+            <div className="mt-6 flex items-center justify-between gap-2">
+              <p className="text-base font-semibold text-foreground">{formatLongDay(selectedDay)}</p>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -234,9 +213,9 @@ export function DoctorBooking({ id }: { id: string }) {
                     setSelectedDay(clamped);
                   }}
                   aria-label="Previous 7 days"
-                  className="grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-card text-foreground transition-colors hover:border-primary disabled:cursor-not-allowed disabled:opacity-40"
+                  className="grid size-11 cursor-pointer place-items-center rounded-full bg-card text-foreground transition-colors hover:bg-primary hover:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card disabled:hover:text-foreground"
                 >
-                  <ChevronLeft size={16} aria-hidden="true" />
+                  <ChevronLeft size={18} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -246,74 +225,56 @@ export function DoctorBooking({ id }: { id: string }) {
                     setSelectedDay(next);
                   }}
                   aria-label="Next 7 days"
-                  className="grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-card text-foreground transition-colors hover:border-primary"
+                  className="grid size-11 cursor-pointer place-items-center rounded-full bg-card text-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
                 >
-                  <ChevronRight size={16} aria-hidden="true" />
+                  <ChevronRight size={18} aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-7 gap-1.5" role="tablist" aria-label="7-day availability">
-              {(loadingRange
-                ? Array.from({ length: 7 }, (_, i) => ({ day: addDaysIso(windowStart, i), slots: [] }))
-                : rangeDays
-              ).map((dayItem) => {
-                const { weekday, dayNum } = formatDayPill(dayItem.day);
+            <div className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:thin] sm:grid sm:grid-cols-7 sm:overflow-visible" role="group" aria-label="Choose a day">
+              {days.map((dayItem) => {
                 const isSelected = dayItem.day === selectedDay;
                 const openCount = dayItem.slots.length;
                 return (
                   <button
                     key={dayItem.day}
                     type="button"
-                    role="tab"
-                    aria-selected={isSelected}
+                    aria-pressed={isSelected}
+                    aria-label={`${formatLongDay(dayItem.day)}, ${loadingRange ? "loading" : openCount ? `${openCount} open times` : "no open times"}`}
                     onClick={() => {
                       setSelectedDay(dayItem.day);
                       setSelectedSlot("");
                     }}
-                    className={`flex min-h-[68px] cursor-pointer flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    className={`flex min-h-[76px] min-w-[4.25rem] flex-1 cursor-pointer flex-col items-center justify-center rounded-2xl px-1 py-2 text-center transition-[background-color,color,transform] duration-300 ease-expo active:scale-95 ${
                       isSelected
-                        ? "border-primary bg-primary text-primary-foreground"
+                        ? "bg-primary text-primary-foreground"
                         : openCount > 0
-                          ? "border-border bg-card text-foreground hover:border-primary/50"
-                          : "border-border/60 bg-background/60 text-muted-foreground hover:bg-card"
+                          ? "bg-card text-foreground hover:bg-secondary"
+                          : "bg-card/60 text-muted-foreground hover:bg-card"
                     }`}
                   >
-                    <span className="text-[11px] font-medium opacity-85">{weekday}</span>
-                    <span className="mt-0.5 text-xs font-semibold tabular-nums">{dayNum}</span>
-                    <span
-                      className={`mt-1 text-[11px] tabular-nums ${
-                        isSelected
-                          ? "font-semibold text-primary-foreground"
-                          : openCount > 0
-                            ? "font-semibold text-primary"
-                            : "opacity-65"
-                      }`}
-                    >
-                      {loadingRange ? "…" : openCount > 0 ? `${openCount} open` : "None"}
+                    <span className="text-xs font-medium">{formatWeekdayShort(dayItem.day)}</span>
+                    <span className="mt-0.5 text-sm font-bold tabular-nums">{formatDayMonth(dayItem.day)}</span>
+                    <span className={`mt-1 text-xs tabular-nums ${isSelected ? "" : openCount > 0 ? "font-semibold text-primary" : ""}`}>
+                      {loadingRange ? "…" : openCount > 0 ? `${openCount} open` : "Full"}
                     </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="mt-6">
-              <p className="text-xs font-semibold text-muted-foreground">Available times (Asia/Karachi)</p>
+            <div className="mt-7" aria-live="polite">
+              <p className="text-sm font-semibold text-foreground">Open times</p>
               {loadingRange ? (
-                <div className="mt-2.5 grid grid-cols-3 gap-2 sm:grid-cols-4">
-                  <span className="h-11 rounded-full bg-card" />
-                  <span className="h-11 rounded-full bg-card" />
-                  <span className="h-11 rounded-full bg-card" />
-                  <span className="h-11 rounded-full bg-card" />
+                <div className="mt-3 grid grid-cols-2 gap-2 min-[480px]:grid-cols-3 sm:grid-cols-4">
+                  {Array.from({ length: 4 }, (_, i) => (
+                    <Skeleton key={i} className="h-11 rounded-full bg-card" />
+                  ))}
                 </div>
               ) : slots.length ? (
-                <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Open time slots">
+                <div className="mt-3 grid grid-cols-2 gap-2 min-[480px]:grid-cols-3 sm:grid-cols-4" role="group" aria-label="Open times">
                   {slots.map((slot) => {
-                    const label = new Intl.DateTimeFormat("en", {
-                      hour: "numeric",
-                      minute: "2-digit",
-                      timeZone: "Asia/Karachi",
-                    }).format(new Date(slot.starts_at));
                     const active = selectedSlot === slot.starts_at;
                     return (
                       <button
@@ -321,34 +282,30 @@ export function DoctorBooking({ id }: { id: string }) {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setSelectedSlot(slot.starts_at)}
-                        className={`flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                          active
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-border bg-card text-foreground hover:border-primary/60"
+                        className={`flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold tabular-nums transition-[background-color,color,transform] duration-300 ease-expo active:scale-95 ${
+                          active ? "bg-primary text-primary-foreground" : "bg-card text-foreground hover:bg-secondary"
                         }`}
                       >
-                        {active && <CheckCircle2 size={14} aria-hidden="true" />}
-                        {label}
+                        {active && <CheckCircle2 size={15} aria-hidden="true" />}
+                        {formatTime(slot.starts_at)}
                       </button>
                     );
                   })}
                 </div>
               ) : (
-                <div className="mt-2.5 rounded-xl border border-border bg-card px-4 py-7 text-center">
-                  <p className="text-sm font-semibold text-foreground">No open times on {prettySelectedDate}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Select another highlighted day above or advance to next week.
-                  </p>
+                <div className="mt-3 rounded-2xl bg-card px-4 py-8 text-center">
+                  <p className="text-sm font-semibold text-foreground">No open times on {formatLongDay(selectedDay)}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Pick a day showing open times, or look at next week.</p>
                 </div>
               )}
             </div>
 
-            <label className="mt-6 block">
-              <span className="mb-1.5 flex items-center justify-between text-sm font-semibold text-foreground">
+            <label className="mt-7 block">
+              <span className="mb-1.5 flex items-center justify-between gap-3 text-sm font-semibold text-foreground">
                 <span>
                   Reason for visit <span className="font-normal text-muted-foreground">(optional)</span>
                 </span>
-                <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                <span className="text-xs font-normal tabular-nums text-muted-foreground" aria-hidden="true">
                   {reason.length}/500
                 </span>
               </span>
@@ -357,24 +314,41 @@ export function DoctorBooking({ id }: { id: string }) {
                 onChange={(event) => setReason(event.target.value)}
                 maxLength={500}
                 rows={3}
-                className="w-full resize-y rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
-                placeholder="Symptoms, follow-up topic, or anything helpful for the doctor"
+                className="w-full resize-y rounded-xl border border-border bg-card px-3.5 py-2.5 text-base text-foreground placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25 sm:text-sm"
+                placeholder="Symptoms, a follow-up, or anything the doctor should know"
               />
             </label>
 
             {error && (
-              <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800">
+              <p role="alert" className="mt-4 rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800">
                 {error}
               </p>
             )}
-
-            <div className="mt-6 flex flex-col-reverse justify-between gap-3 border-t border-border pt-5 sm:flex-row sm:items-center">
-              <p className="text-xs text-muted-foreground">
-                Starts as pending until confirmed by the clinic.
+            {wrongRole && (
+              <p className="mt-4 rounded-xl bg-secondary px-3.5 py-2.5 text-sm text-foreground">
+                You&apos;re signed in as a {viewer.role}. Only patient accounts can book visits.
               </p>
-              <Button disabled={!selectedSlot || busy} onClick={book}>
-                {busy ? "Requesting…" : "Request appointment"}
-              </Button>
+            )}
+
+            <div className="mt-7 flex flex-col-reverse justify-between gap-3 sm:flex-row sm:items-center">
+              <p className="text-sm text-muted-foreground">
+                {selectedSlot
+                  ? `${formatTime(selectedSlot)}, ${formatLongDay(selectedDay)}. Pending until the clinic confirms.`
+                  : "Pick a time to continue."}
+              </p>
+              {signedOut ? (
+                <Button size="lg" asChild>
+                  <Link href={loginHref}>
+                    Sign in to book
+                    <ButtonArrow />
+                  </Link>
+                </Button>
+              ) : (
+                <Button size="lg" disabled={!selectedSlot || busy || wrongRole || viewer === undefined} onClick={() => void book()}>
+                  {busy ? "Requesting…" : "Request appointment"}
+                  {!busy && <ButtonArrow />}
+                </Button>
+              )}
             </div>
           </section>
         </div>

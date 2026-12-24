@@ -8,11 +8,11 @@
   --surface: 210 38% 97%;          /* #f3f7fb icy mist panel */
   --foreground: 209 54% 13%;       /* #0f2132 deep clinical navy ink */
   --card: 0 0% 100%;               /* #ffffff elevated white card */
-  --primary: 200 79% 20%;          /* #0b425e Heltro deep navy CTA */
+  --primary: 206 98% 20%;          /* #013a65 Heltro ocean-blue CTA */
   --primary-foreground: 0 0% 100%; /* #ffffff crisp white text on navy */
   --secondary: 208 42% 94%;        /* #e6eff7 soft clinical ice pill */
   --muted: 210 33% 96%;
-  --muted-foreground: 207 20% 38%; /* #4d6273 high-contrast slate */
+  --muted-foreground: 210 20% 37%; /* #4c5f72 Heltro blue-gray (7:1 on white) */
   --border: 209 32% 89%;           /* #dae3ec crisp ice hairline */
   --success: 162 66% 36%;
   --warning: 36 88% 45%;
@@ -30,6 +30,7 @@
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 90px;
   color-scheme: light;
 }
 
@@ -49,7 +50,7 @@ textarea {
 
 ::selection {
   color: #ffffff;
-  background: #0b425e;
+  background: #013a65;
 }
 
 /* Masked hero line rise & scroll choreography */
@@ -89,6 +90,68 @@ textarea {
   .js [data-reveal].is-in {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* Accordion / disclosure: animates to the content's natural height without measuring it. */
+.collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 520ms var(--ease-expo);
+}
+.collapse-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+.collapse-grid > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Native <dialog> entrance */
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+.confirm-dialog[open] {
+  animation: dialog-in 420ms var(--ease-expo);
+}
+.confirm-dialog[open]::backdrop {
+  animation: backdrop-in 300ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Children of a revealed group rise one after another. */
+  .js [data-reveal-stagger] > * {
+    opacity: 0;
+    transform: translateY(22px);
+    transition:
+      opacity 640ms var(--ease-out),
+      transform 820ms var(--ease-expo);
+    transition-delay: calc(var(--stagger, 0) * 75ms);
+  }
+  .js [data-reveal-stagger].is-in > * {
+    opacity: 1;
+    transform: none;
+  }
+  /* Slow drift on photographs while they are on screen. */
+  .js [data-reveal].is-in .photo-drift,
+  .photo-drift-hero {
+    animation: photo-drift 14s var(--ease-out) both;
+  }
+}
+@keyframes photo-drift {
+  from {
+    transform: scale(1.08);
+  }
+  to {
+    transform: scale(1);
   }
 }
 
@@ -140,5 +203,15 @@ textarea {
   }
   .marquee-track {
     animation: none !important;
+  }
+}
+
+/* Mobile menu: links rise in one after another */
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-nav:not([hidden]) .mobile-nav-item {
+    animation: hero-rise 560ms var(--ease-expo) both;
+    animation-delay: calc(40ms + var(--i, 0) * 55ms);
+    opacity: 0;
+    transform: translateY(14px);
   }
 }

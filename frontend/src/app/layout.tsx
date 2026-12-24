@@ -1,9 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import Script from "next/script";
 import { Toaster } from "sonner";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
+import { ConfirmProvider } from "@/components/confirm-dialog";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({
@@ -13,8 +14,10 @@ const jakarta = Plus_Jakarta_Sans({
   display: "swap",
 });
 
+export const viewport: Viewport = { themeColor: "#013a65" };
+
 export const metadata: Metadata = {
-  title: "CareSlot | Smarter clinic scheduling for better patient care",
+  title: { default: "CareSlot | Book clinic appointments in Karachi", template: "%s | CareSlot" },
   description: "Search trusted specialists, preview real clinic openings in Asia/Karachi, and book or reschedule appointments effortlessly.",
 };
 
@@ -31,11 +34,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         >
           Skip to content
         </a>
-        <SiteHeader />
-        <main id="main-content" tabIndex={-1} className="outline-none">
-          {children}
-        </main>
-        <SiteFooter />
+        <ConfirmProvider>
+          <SiteHeader />
+          <main id="main-content" tabIndex={-1} className="outline-none">
+            {children}
+          </main>
+          <SiteFooter />
+        </ConfirmProvider>
         <Toaster theme="light" position="top-right" richColors />
       </body>
     </html>

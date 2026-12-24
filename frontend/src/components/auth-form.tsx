@@ -2,11 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
+import { safeNextPath } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -16,6 +17,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const registering = mode === "register";
+  const [nextPath, setNextPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    setNextPath(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
+  const switchHref = `${registering ? "/login" : "/register"}${nextPath ? `?next=${encodeURIComponent(nextPath)}` : ""}`;
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,10 +42,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       if (registering) await api.register(email, name, password);
       else await api.login(email, password);
       toast.success(registering ? "Your account is ready." : "Signed in.");
-      router.push("/dashboard");
+      router.push(nextPath ?? "/dashboard");
       router.refresh();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to continue.");
+      setError(errorMessage(reason, "Unable to continue. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -57,7 +64,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               : "Access your upcoming visits, clinic schedules, or workspace."}
           </p>
 
-          <form onSubmit={submit} className="mt-7 space-y-4 rounded-2xl border border-border bg-surface p-6 sm:p-7">
+          <form onSubmit={submit} className="mt-7 space-y-4 rounded-3xl bg-surface p-6 sm:p-7">
             {registering && (
               <label className="block">
                 <span className="mb-1.5 block text-sm font-semibold text-foreground">Full name</span>
@@ -133,33 +140,39 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               )}
             </label>
 
+            {nextPath && !error && (
+              <p className="rounded-xl bg-secondary px-3.5 py-2.5 text-sm text-foreground">
+                {registering ? "Create an account" : "Sign in"} to continue where you left off.
+              </p>
+            )}
+
             {error && (
-              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800">
+              <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800">
                 {error}
               </p>
             )}
 
-            <Button className="w-full" disabled={busy}>
-              {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}
-              <ArrowRight size={16} aria-hidden="true" />
+            <Button size="lg" className="w-full" disabled={busy}>
+              {busy ? (registering ? "Creating account…" : "Signing in…") : registering ? "Create account" : "Sign in"}
+              <ArrowRight size={16} aria-hidden="true" className="transition-transform duration-300 ease-expo group-hover/button:translate-x-1" />
             </Button>
 
             <p className="pt-2 text-center text-sm text-muted-foreground">
               {registering ? "Already have an account?" : "New to CareSlot?"}{" "}
-              <Link className="font-semibold text-primary hover:underline" href={registering ? "/login" : "/register"}>
+              <Link className="font-semibold text-primary hover:underline" href={switchHref}>
                 {registering ? "Sign in" : "Create an account"}
               </Link>
             </p>
           </form>
         </div>
 
-        <div className="relative hidden overflow-hidden rounded-3xl border border-border bg-surface md:col-span-6 md:block lg:col-span-7">
+        <div className="relative hidden overflow-hidden rounded-3xl bg-surface md:col-span-6 md:block lg:col-span-7">
           <Image
             src="/images/clinic-consult-desk.jpg"
             alt="Doctor seated in a calm modern clinic consultation office"
             fill
             sizes="(min-width: 768px) 50vw, 100vw"
-            className="object-cover"
+            className="photo-drift-hero object-cover"
           />
           <div className="absolute inset-x-4 bottom-4 rounded-2xl bg-white/95 p-7 text-foreground">
             <h2 className="text-2xl font-bold leading-snug">

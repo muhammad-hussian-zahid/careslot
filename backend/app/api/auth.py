@@ -1,10 +1,11 @@
+import hmac
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from jose import JWTError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,7 +17,23 @@ from app.models import RefreshToken, User
 from app.schemas import LoginInput, RefreshInput, TokenPair, UserCreate, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-limiter = Limiter(key_func=get_remote_address)
+
+# A refresh token reused within this window right after rotation is treated as a concurrent
+# refresh from the same client (e.g. two tabs), not as token theft.
+REFRESH_REUSE_GRACE = timedelta(seconds=10)
+
+
+def client_ip(request: Request) -> str:
+    """Rate-limit key: the browser's IP as forwarded by the trusted BFF, else the socket peer."""
+    secret = settings.proxy_shared_secret
+    if secret and hmac.compare_digest(request.headers.get("X-CareSlot-Proxy", ""), secret):
+        forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=client_ip)
 
 
 def make_token_pair(user: User) -> TokenPair:
@@ -30,6 +47,15 @@ def _prune_stale_refresh_tokens(db: Session, user_id: int, now: datetime) -> Non
     db.execute(
         delete(RefreshToken)
         .where(RefreshToken.user_id == user_id, RefreshToken.expires_at < cutoff)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _revoke_all_sessions(db: Session, user_id: int, now: datetime) -> None:
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
         .execution_options(synchronize_session=False)
     )
 
@@ -76,14 +102,19 @@ def refresh(request: Request, payload: RefreshInput, db: Session = Depends(get_d
         user_id = int(decoded["sub"])
     except (JWTError, KeyError, ValueError) as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token") from exc
-    stored = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(refresh_token)))
+    # Lock the row so two concurrent refreshes of the same token are serialized (PostgreSQL).
+    stored = db.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(refresh_token)).with_for_update()
+    )
     now = datetime.now(UTC)
     if stored is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token has expired or been revoked")
     if stored.revoked_at is not None:
-        # Refresh token reuse detected: revoke all active sessions for this user.
-        db.query(RefreshToken).filter(RefreshToken.user_id == stored.user_id, RefreshToken.revoked_at.is_(None)).update({RefreshToken.revoked_at: now})
-        db.commit()
+        revoked_at = stored.revoked_at.replace(tzinfo=UTC) if stored.revoked_at.tzinfo is None else stored.revoked_at
+        if now - revoked_at > REFRESH_REUSE_GRACE:
+            # Reuse long after rotation: likely a stolen token, so revoke every session for this user.
+            _revoke_all_sessions(db, stored.user_id, now)
+            db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token has expired or been revoked")
     expires_at = stored.expires_at.replace(tzinfo=UTC) if stored.expires_at.tzinfo is None else stored.expires_at
     if expires_at <= now:
@@ -102,7 +133,7 @@ def refresh(request: Request, payload: RefreshInput, db: Session = Depends(get_d
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
     now = datetime.now(UTC)
-    db.query(RefreshToken).filter(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None)).update({RefreshToken.revoked_at: now})
+    _revoke_all_sessions(db, user.id, now)
     _prune_stale_refresh_tokens(db, user.id, now)
     db.commit()
 

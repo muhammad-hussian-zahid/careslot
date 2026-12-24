@@ -6,10 +6,11 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models import Appointment, DoctorProfile, TimeOff, WeeklyAvailabilityRule
 from app.schemas import AvailabilityRuleInput
 
-CLINIC_TIMEZONE = ZoneInfo("Asia/Karachi")
+CLINIC_TIMEZONE = ZoneInfo(settings.clinic_timezone)
 ACTIVE_STATUSES = ("pending", "confirmed")
 
 

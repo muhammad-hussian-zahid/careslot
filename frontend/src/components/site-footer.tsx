@@ -17,7 +17,7 @@ export function SiteFooter() {
               <ul className="mt-3 space-y-2.5 text-sm text-[#b7c9d7]">
                 <li>
                   <Link href="/doctors" className="transition-colors hover:text-[#6ce5e8]">
-                    Clinicians
+                    Find a doctor
                   </Link>
                 </li>
                 <li>

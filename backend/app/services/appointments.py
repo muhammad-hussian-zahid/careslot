@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -7,9 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Appointment, AppointmentEvent, DoctorProfile, User
-from app.services.slots import ACTIVE_STATUSES, available_slots
+from app.services.slots import ACTIVE_STATUSES, CLINIC_TIMEZONE, available_slots
 
-CLINIC_TIMEZONE = ZoneInfo("Asia/Karachi")
 VALID_TRANSITIONS: dict[str, set[str]] = {
     "pending": {"confirmed", "cancelled"},
     "confirmed": {"completed", "no_show", "cancelled"},

@@ -2,18 +2,20 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   ChevronDown,
   Search,
   Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { DaySlots, Doctor, Specialty } from "@/lib/types";
-import { Button } from "@/components/ui/button";
+import { formatMediumDay, formatTime } from "@/lib/format";
+import { Button, ButtonArrow } from "@/components/ui/button";
+import { CountUp } from "@/components/count-up";
 import { useScrollReveals } from "@/components/use-scroll-reveals";
 
 const accordionItems = [
@@ -41,36 +43,40 @@ const metrics = [
 const roleCards = [
   {
     id: "patients",
-    label: "For Patients",
-    title: "Search & book in seconds",
-    copy: "Filter by specialty, check 7 days of openings, and reschedule online.",
+    label: "Patients",
+    title: "Search and book in seconds",
+    copy: "Filter by specialty, check 7 days of open times, and reschedule online.",
+    cta: "Find a doctor",
     src: "/images/clinic-exam-care.jpg",
     alt: "Clinician speaking gently with a young patient in a modern examination room",
     href: "/doctors",
   },
   {
     id: "doctors",
-    label: "For Doctors",
-    title: "Control hours & time off",
-    copy: "Set recurring weekday hours, block leave dates, and confirm visits.",
+    label: "Doctors",
+    title: "Set your hours and time off",
+    copy: "Keep recurring weekday hours, block leave dates, and confirm new visits.",
+    cta: "Sign in as a doctor",
     src: "/images/clinic-consult-desk.jpg",
     alt: "Physician seated at a modern clinic consultation desk",
-    href: "/login",
+    href: "/doctor",
   },
   {
     id: "admins",
-    label: "For Coordinators",
-    title: "Manage the clinic directory",
-    copy: "Onboard clinicians, organize specialties, and adjust schedules.",
+    label: "Clinic team",
+    title: "Run the clinic directory",
+    copy: "Onboard doctors, organize specialties, and adjust anyone's schedule.",
+    cta: "Open the admin console",
     src: "/images/clinic-notes-desk.jpg",
     alt: "Doctor preparing visit notes at a clinic desk",
-    href: "/login",
+    href: "/admin",
   },
   {
     id: "slots",
-    label: "Live Calendar",
-    title: "Synchronized PKT timeline",
-    copy: "Every visit transition writes to a clear, auditable event trail.",
+    label: "Visit history",
+    title: "Every change on the record",
+    copy: "Each booking, confirmation and reschedule is logged, so nobody has to guess.",
+    cta: "See open times",
     src: "/images/clinic-checkup.jpg",
     alt: "Physician conducting an attentive in-person checkup",
     href: "/doctors",
@@ -98,15 +104,10 @@ const clinicGuides = [
   },
 ];
 
-function PillArrow() {
-  return (
-    <span className="grid size-6 place-items-center rounded-full bg-white text-primary transition-transform duration-200 group-hover:translate-x-0.5">
-      <ArrowUpRight size={13} aria-hidden="true" />
-    </span>
-  );
-}
+const FALLBACK_SPECIALTIES = ["Cardiology", "Family Medicine", "Pediatrics", "Dermatology"];
 
 export function HomeExperience() {
+  const router = useRouter();
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [query, setQuery] = useState("");
@@ -171,7 +172,7 @@ export function HomeExperience() {
     e.preventDefault();
     const params = new URLSearchParams();
     if (query.trim()) params.set("search", query.trim());
-    window.location.assign(`/doctors${params.size ? `?${params}` : ""}`);
+    router.push(`/doctors${params.size ? `?${params}` : ""}`);
   }
 
   return (
@@ -209,13 +210,13 @@ export function HomeExperience() {
                   style={{ "--load-delay": "300ms" } as React.CSSProperties}
                   className="mt-7 flex flex-wrap items-center gap-3"
                 >
-                  <Button asChild className="h-12 px-6 text-base">
+                  <Button asChild size="lg">
                     <Link href="/doctors">
                       <span>Book a visit</span>
-                      <PillArrow />
+                      <ButtonArrow />
                     </Link>
                   </Button>
-                  <Button variant="outline" asChild className="h-12 bg-white px-6 text-base">
+                  <Button variant="light" asChild size="lg">
                     <Link href="/register">Create account</Link>
                   </Button>
                 </div>
@@ -224,18 +225,21 @@ export function HomeExperience() {
                   data-load
                   style={{ "--load-delay": "360ms" } as React.CSSProperties}
                   onSubmit={goSearch}
-                  className="mt-6 flex items-center gap-2 rounded-full bg-white p-1.5 pl-4"
+                  role="search"
+                  className="mt-6 flex items-center gap-2 rounded-full bg-white p-1.5 pl-4 transition-shadow duration-300 focus-within:shadow-[0_0_0_2px_hsl(var(--primary))]"
                 >
                   <Search size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search clinician or specialty…"
-                    aria-label="Search clinician or specialty"
+                    type="search"
+                    enterKeyHint="search"
+                    placeholder="Search a doctor or specialty"
+                    aria-label="Search a doctor or specialty"
                     className="h-10 min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
                   <Button type="submit" size="sm" className="h-10 px-5 text-sm">
-                    Find
+                    Search
                   </Button>
                 </form>
               </div>
@@ -247,17 +251,12 @@ export function HomeExperience() {
                 className="mt-8 grid grid-cols-2 gap-2.5 sm:max-w-md"
               >
                 {(specialties.length
-                  ? specialties.slice(0, 4)
-                  : [
-                      { id: 1, name: "Cardiology", description: "" },
-                      { id: 2, name: "Family Medicine", description: "" },
-                      { id: 3, name: "Pediatrics", description: "" },
-                      { id: 4, name: "Dermatology", description: "" },
-                    ]
+                  ? specialties.slice(0, 4).map((item) => ({ key: String(item.id), name: item.name, href: `/doctors?specialty=${item.id}` }))
+                  : FALLBACK_SPECIALTIES.map((name) => ({ key: name, name, href: `/doctors?search=${encodeURIComponent(name)}` }))
                 ).map((item) => (
                   <Link
-                    key={item.id}
-                    href={`/doctors?specialty=${item.id}`}
+                    key={item.key}
+                    href={item.href}
                     className="group flex min-w-0 items-center justify-between rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-foreground transition-colors hover:bg-primary hover:text-white"
                   >
                     <span className="truncate">{item.name}</span>
@@ -283,7 +282,7 @@ export function HomeExperience() {
                   fill
                   priority
                   sizes="(min-width: 1024px) 45vw, 100vw"
-                  className="object-cover"
+                  className="photo-drift-hero object-cover"
                 />
 
                 {/* Top floating clinician trust pill */}
@@ -298,16 +297,16 @@ export function HomeExperience() {
                       </span>
                     </span>
                     <span>
-                      <strong className="text-primary">{doctors.length || "Active"}</strong> verified clinicians
+                      Doctors taking bookings this week
                     </span>
                   </div>
 
                   <Link
                     href="/doctors"
-                    aria-label="Open booking directory"
-                    className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-white transition-transform duration-200 hover:scale-105"
+                    aria-label="Find a doctor"
+                    className="group/button grid size-11 shrink-0 place-items-center rounded-full bg-primary transition-transform duration-500 ease-expo hover:scale-105"
                   >
-                    <ArrowUpRight size={18} aria-hidden="true" />
+                    <ButtonArrow tone="dark" className="mr-0 size-11" />
                   </Link>
                 </div>
 
@@ -340,7 +339,7 @@ export function HomeExperience() {
                 alt="Clinician consulting warmly with a patient in an examination suite"
                 fill
                 sizes="(min-width: 1024px) 40vw, 100vw"
-                className="object-cover"
+                className="photo-drift object-cover"
               />
             </div>
           </div>
@@ -353,10 +352,10 @@ export function HomeExperience() {
               CareSlot replaces back-and-forth clinic phone calls with live weekly hours, clear visit lengths, and instant status updates.
             </p>
             <div className="mt-6">
-              <Button asChild className="h-12 px-6 text-base">
+              <Button asChild size="lg">
                 <Link href="/doctors">
-                  <span>Explore clinicians</span>
-                  <PillArrow />
+                  <span>Find a doctor</span>
+                  <ButtonArrow />
                 </Link>
               </Button>
             </div>
@@ -365,25 +364,38 @@ export function HomeExperience() {
               {accordionItems.map((item, idx) => {
                 const isOpen = openAccordion === idx;
                 return (
-                  <div key={item.title} className="rounded-2xl bg-surface px-5 py-4">
+                  <div
+                    key={item.title}
+                    className={`rounded-2xl px-5 py-4 transition-colors duration-500 ease-expo ${isOpen ? "bg-[#e2ecf5]" : "bg-surface"}`}
+                  >
                     <button
                       type="button"
+                      id={`care-q-${idx}`}
                       onClick={() => setOpenAccordion(isOpen ? -1 : idx)}
                       aria-expanded={isOpen}
-                      className="flex w-full cursor-pointer items-center justify-between gap-4 text-left text-base font-semibold text-foreground"
+                      aria-controls={`care-a-${idx}`}
+                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-4 text-left text-base font-semibold text-foreground"
                     >
                       <span>{item.title}</span>
                       <ChevronDown
                         size={18}
                         aria-hidden="true"
-                        className={`shrink-0 text-primary transition-transform duration-200 ${
+                        className={`shrink-0 text-primary transition-transform duration-500 ease-expo ${
                           isOpen ? "rotate-180" : ""
                         }`}
                       />
                     </button>
-                    {isOpen && (
-                      <p className="mt-2.5 max-w-[58ch] text-base leading-relaxed text-foreground">{item.body}</p>
-                    )}
+                    <div
+                      id={`care-a-${idx}`}
+                      role="region"
+                      aria-labelledby={`care-q-${idx}`}
+                      className="collapse-grid"
+                      data-open={isOpen}
+                    >
+                      <div>
+                        <p className="max-w-[58ch] pt-2 text-base leading-relaxed text-foreground">{item.body}</p>
+                      </div>
+                    </div>
                   </div>
                 );
               })}
@@ -430,10 +442,10 @@ export function HomeExperience() {
                 </p>
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
-                  <Button asChild className="h-11 px-5 text-base">
+                  <Button asChild size="lg">
                     <Link href={activeSpecialty ? `/doctors?specialty=${activeSpecialty.id}` : "/doctors"}>
                       <span>View {activeSpecialty?.name ?? "doctors"}</span>
-                      <PillArrow />
+                      <ButtonArrow />
                     </Link>
                   </Button>
                   {specialties.length > 1 && (
@@ -466,8 +478,9 @@ export function HomeExperience() {
                       <button
                         key={item.id}
                         type="button"
+                        aria-pressed={specialtyIdx === idx}
                         onClick={() => setSpecialtyIdx(idx)}
-                        className={`cursor-pointer rounded-full px-4 py-1.5 text-sm font-semibold transition-colors ${
+                        className={`min-h-10 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-300 ${
                           specialtyIdx === idx
                             ? "bg-primary text-white"
                             : "bg-white text-foreground hover:bg-[#e2ecf5]"
@@ -499,10 +512,10 @@ export function HomeExperience() {
                 key={m.label}
                 data-reveal
                 style={{ "--reveal-delay": `${idx * 65}ms` } as React.CSSProperties}
-                className="rounded-2xl bg-surface p-6 transition-colors hover:bg-[#e8f0f7]"
+                className="rounded-2xl bg-surface p-6"
               >
-                <p className="text-4xl font-bold tabular-nums tracking-tight text-primary">
-                  {m.value}
+                <p className="text-5xl font-bold tracking-tight text-primary">
+                  <CountUp value={m.value} />
                 </p>
                 <p className="mt-3 text-base font-bold text-foreground">{m.label}</p>
                 <p className="mt-1.5 text-base leading-relaxed text-foreground">{m.detail}</p>
@@ -532,14 +545,16 @@ export function HomeExperience() {
                     <button
                       key={doc.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => setSelectedDoctorId(doc.id)}
-                      className={`cursor-pointer rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
+                      className={`min-h-10 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-300 ${
                         selected
                           ? "bg-primary text-white"
-                          : "bg-white text-foreground hover:bg-white/80"
+                          : "bg-white text-foreground hover:bg-primary hover:text-white"
                       }`}
                     >
-                      {doc.full_name} · {doc.specialty_name}
+                      {doc.full_name}
+                      <span className={selected ? "text-white/75" : "text-muted-foreground"}>, {doc.specialty_name}</span>
                     </button>
                   );
                 })}
@@ -555,28 +570,23 @@ export function HomeExperience() {
                       <p className="text-xl font-bold text-foreground">{activeDoctor.full_name}</p>
                     </div>
                     <span className="rounded-full bg-surface px-3.5 py-1.5 text-sm font-semibold tabular-nums text-foreground">
-                      {activeDoctor.consultation_minutes} min visit · PKT
+                      {activeDoctor.consultation_minutes}-minute visit
                     </span>
                   </div>
 
                   {loadingRange ? (
-                    <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                      <span className="h-11 rounded-full bg-surface" />
-                      <span className="h-11 rounded-full bg-surface" />
-                      <span className="h-11 rounded-full bg-surface" />
-                      <span className="h-11 rounded-full bg-surface" />
+                    <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4" aria-hidden="true">
+                      <span className="h-11 animate-pulse rounded-full bg-surface" />
+                      <span className="h-11 animate-pulse rounded-full bg-surface" />
+                      <span className="h-11 animate-pulse rounded-full bg-surface" />
+                      <span className="h-11 animate-pulse rounded-full bg-surface" />
                     </div>
                   ) : firstOpenDay && firstOpenDay.slots.length > 0 ? (
                     <div className="mt-2">
                       <p className="text-sm font-semibold text-muted-foreground">
                         Next open day:{" "}
                         <span className="text-foreground">
-                          {new Intl.DateTimeFormat("en", {
-                            weekday: "long",
-                            month: "short",
-                            day: "numeric",
-                            timeZone: "Asia/Karachi",
-                          }).format(new Date(`${firstOpenDay.day}T12:00:00+05:00`))}
+                          {formatMediumDay(firstOpenDay.day)}
                         </span>
                       </p>
                       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -584,13 +594,9 @@ export function HomeExperience() {
                           <Link
                             key={slot.starts_at}
                             href={`/doctors/${activeDoctor.id}`}
-                            className="flex min-h-11 items-center justify-center rounded-full bg-surface px-3 text-sm font-semibold tabular-nums text-foreground transition-colors hover:bg-primary hover:text-white"
+                            className="flex min-h-11 items-center justify-center rounded-full bg-surface px-3 text-sm font-semibold tabular-nums text-foreground transition-[background-color,color,transform] duration-300 ease-expo hover:bg-primary hover:text-white active:scale-95"
                           >
-                            {new Intl.DateTimeFormat("en", {
-                              hour: "numeric",
-                              minute: "2-digit",
-                              timeZone: "Asia/Karachi",
-                            }).format(new Date(slot.starts_at))}
+                            {formatTime(slot.starts_at)}
                           </Link>
                         ))}
                       </div>
@@ -633,7 +639,7 @@ export function HomeExperience() {
                 className="group flex min-w-0 items-center justify-between gap-4 overflow-hidden rounded-2xl bg-surface p-4 transition-colors hover:bg-[#e5eef6]"
               >
                 <div className="flex min-w-0 items-center gap-4">
-                  <div className="grid size-14 shrink-0 place-items-center rounded-xl bg-white text-sm font-bold text-primary">
+                  <div aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-xl bg-white text-sm font-bold text-primary transition-colors duration-300 group-hover:bg-primary group-hover:text-white">
                     {doctor.full_name
                       .replace(/^Dr\.?\s+/i, "")
                       .split(/\s+/)
@@ -645,9 +651,7 @@ export function HomeExperience() {
                     <h3 className="truncate text-base font-semibold text-foreground group-hover:text-primary">
                       {doctor.full_name}
                     </h3>
-                    <p className="mt-0.5 truncate text-sm text-muted-foreground">
-                      {doctor.specialty_name} · {doctor.bio || "In-person clinic consultation"}
-                    </p>
+                    <p className="mt-0.5 truncate text-sm text-muted-foreground">{doctor.specialty_name}</p>
                   </div>
                 </div>
                 <span className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-sm font-bold tabular-nums text-primary">
@@ -658,10 +662,10 @@ export function HomeExperience() {
           </div>
 
           <div className="mt-8 text-center">
-            <Button asChild className="h-12 px-6 text-base">
+            <Button asChild size="lg">
               <Link href="/doctors">
-                <span>View full directory</span>
-                <PillArrow />
+                <span>See every doctor</span>
+                <ButtonArrow />
               </Link>
             </Button>
           </div>
@@ -681,7 +685,7 @@ export function HomeExperience() {
                 alt="Physician examining a child gently with a stethoscope"
                 fill
                 sizes="(min-width: 1024px) 55vw, 100vw"
-                className="object-cover"
+                className="photo-drift object-cover"
               />
             </div>
 
@@ -712,20 +716,24 @@ export function HomeExperience() {
       </section>
 
       {/* 7. HELTRO HUGE CONTINUOUS ANIMATED MARQUEE */}
-      <section className="marquee-wrapper overflow-hidden bg-surface py-8" aria-label="CareSlot highlights">
+      <section className="marquee-wrapper overflow-hidden bg-primary py-8 text-white" aria-label="CareSlot highlights">
         <div className="marquee-track items-center gap-10">
           {[0, 1].map((dup) => (
-            <div key={dup} className="flex items-center gap-10 pr-10 text-[clamp(2.5rem,5.2vw,4.5rem)] font-bold tracking-tight">
+            <div
+              key={dup}
+              aria-hidden={dup === 1 ? true : undefined}
+              className="flex items-center gap-10 pr-10 text-[clamp(2.5rem,5.2vw,4.5rem)] font-bold tracking-tight"
+            >
               {["CareSlot", "Precision Scheduling", "Zero Wait", "Compassion"].map((word, idx) => (
                 <div key={word} className="flex items-center gap-10">
-                  <span className={idx % 2 === 0 ? "text-primary" : "text-foreground"}>{word}</span>
+                  <span className={idx % 2 === 0 ? "text-white" : "text-[#b6d0e4]"}>{word}</span>
                   <svg
                     width="34"
                     height="34"
                     viewBox="0 0 32 32"
                     fill="none"
                     aria-hidden="true"
-                    className="shrink-0 text-accent"
+                    className="shrink-0 text-[#4bbedd]"
                   >
                     <path
                       d="M16 3v26M3 16h26M6.8 6.8l18.4 18.4M25.2 6.8L6.8 25.2"
@@ -741,25 +749,27 @@ export function HomeExperience() {
         </div>
       </section>
 
-      {/* 8. HELTRO 4-CARD WORKFLOW GALLERY */}
+      {/* 8. HELTRO EXPANDING WORKFLOW GALLERY — the hovered/focused card widens */}
       <section id="workflow" className="py-16 lg:py-24">
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
-          <div className="mx-auto max-w-2xl text-center" data-reveal>
-            <h2 className="text-[26px] font-bold leading-tight tracking-tight text-foreground sm:text-4xl">
-              Built for every clinic workflow
-            </h2>
-            <div className="mt-6 flex flex-wrap justify-center gap-2" role="tablist" aria-label="Clinic roles">
+          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end" data-reveal>
+            <div className="max-w-2xl">
+              <h2 className="text-[26px] font-bold leading-tight tracking-tight text-foreground sm:text-4xl">
+                One schedule, three workspaces
+              </h2>
+              <p className="mt-3 text-base text-foreground">
+                Patients book, doctors manage their hours, and the clinic team keeps the directory running.
+              </p>
+            </div>
+            <div className="hidden flex-wrap gap-2 lg:flex" role="group" aria-label="Highlight a workspace">
               {roleCards.map((card, idx) => (
                 <button
                   key={card.id}
                   type="button"
-                  role="tab"
-                  aria-selected={activeRole === idx}
+                  aria-pressed={activeRole === idx}
                   onClick={() => setActiveRole(idx)}
-                  className={`cursor-pointer rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
-                    activeRole === idx
-                      ? "bg-primary text-white"
-                      : "bg-surface text-foreground hover:bg-[#e2ecf5]"
+                  className={`min-h-10 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-300 ${
+                    activeRole === idx ? "bg-primary text-white" : "bg-surface text-foreground hover:bg-[#e2ecf5]"
                   }`}
                 >
                   {card.label}
@@ -768,38 +778,60 @@ export function HomeExperience() {
             </div>
           </div>
 
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:flex lg:h-[560px] lg:gap-3" data-reveal-stagger>
             {roleCards.map((card, idx) => {
               const selected = activeRole === idx;
               return (
                 <article
                   key={card.id}
-                  onClick={() => setActiveRole(idx)}
-                  className={`group relative cursor-pointer overflow-hidden rounded-2xl border-2 transition-colors duration-300 ${
-                    selected ? "border-primary" : "border-transparent bg-surface"
+                  onMouseEnter={() => setActiveRole(idx)}
+                  style={{ "--stagger": idx } as React.CSSProperties}
+                  className={`group relative min-h-[440px] overflow-hidden rounded-3xl bg-surface lg:min-h-0 lg:min-w-0 lg:basis-0 lg:transition-[flex-grow] lg:duration-700 lg:ease-expo ${
+                    selected ? "lg:grow-[3.2]" : "lg:grow"
                   }`}
                 >
-                  <div className="relative aspect-[3/4]">
-                    <Image
-                      src={card.src}
-                      alt={card.alt}
-                      fill
-                      sizes="(min-width: 1024px) 24vw, 50vw"
-                      className="object-cover transition-transform duration-500 ease-expo group-hover:scale-105"
-                    />
-                    <div className="absolute inset-x-3 bottom-3 rounded-2xl bg-white/95 p-4">
-                      <span className="text-sm font-semibold text-accent">{card.label}</span>
-                      <h3 className="mt-1 text-lg font-bold leading-snug text-foreground">{card.title}</h3>
-                      <p className="mt-1.5 text-sm leading-relaxed text-foreground">{card.copy}</p>
-                      <Link
-                        href={card.href}
-                        className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline"
-                      >
-                        Open workspace
-                        <ArrowRight size={13} aria-hidden="true" />
-                      </Link>
-                    </div>
+                  <Image
+                    src={card.src}
+                    alt={card.alt}
+                    fill
+                    sizes="(min-width: 1024px) 45vw, (min-width: 640px) 50vw, 100vw"
+                    className={`object-cover transition-transform duration-1000 ease-expo ${selected ? "lg:scale-100" : "lg:scale-110"}`}
+                  />
+                  <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-[#00111e]/60 via-[#00111e]/10 to-transparent" />
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    aria-label={`Highlight ${card.label}`}
+                    onClick={() => setActiveRole(idx)}
+                    onFocus={() => setActiveRole(idx)}
+                    className="absolute inset-0 hidden cursor-pointer rounded-3xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-primary lg:block"
+                  />
+                  <div
+                    className={`pointer-events-none absolute inset-x-3 bottom-3 rounded-2xl bg-white p-5 transition-[opacity,transform] duration-700 ease-expo lg:inset-x-4 lg:bottom-4 ${
+                      selected ? "lg:translate-y-0 lg:opacity-100" : "lg:translate-y-6 lg:opacity-0"
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-accent">{card.label}</p>
+                    <h3 className="mt-1 text-xl font-bold leading-snug text-foreground">{card.title}</h3>
+                    <p className="mt-1.5 max-w-md text-base leading-relaxed text-foreground">{card.copy}</p>
+                    <Link
+                      href={card.href}
+                      className={`pointer-events-auto mt-3 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary hover:underline ${
+                        selected ? "" : "lg:invisible"
+                      }`}
+                    >
+                      {card.cta}
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
                   </div>
+                  <p
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute bottom-6 left-6 hidden text-lg font-bold text-white transition-opacity duration-500 lg:block ${
+                      selected ? "opacity-0" : "opacity-100 delay-200"
+                    }`}
+                  >
+                    {card.label}
+                  </p>
                 </article>
               );
             })}
@@ -817,13 +849,13 @@ export function HomeExperience() {
             <div className="mx-auto flex max-w-2xl flex-col items-center">
               <div className="mb-6 flex items-center -space-x-3">
                 <div className="relative size-14 overflow-hidden rounded-full border-2 border-white">
-                  <Image src="/images/clinic-consult-desk.jpg" alt="Clinician" fill sizes="56px" className="object-cover" />
+                  <Image src="/images/clinic-consult-desk.jpg" alt="" fill sizes="56px" className="object-cover" />
                 </div>
                 <div className="relative size-16 overflow-hidden rounded-full border-2 border-primary">
-                  <Image src="/images/clinic-exam-care.jpg" alt="Consultation" fill sizes="64px" className="object-cover" />
+                  <Image src="/images/clinic-exam-care.jpg" alt="" fill sizes="64px" className="object-cover" />
                 </div>
                 <div className="relative size-14 overflow-hidden rounded-full border-2 border-white">
-                  <Image src="/images/clinic-checkup.jpg" alt="Checkup" fill sizes="56px" className="object-cover" />
+                  <Image src="/images/clinic-checkup.jpg" alt="" fill sizes="56px" className="object-cover" />
                 </div>
               </div>
 
@@ -834,13 +866,13 @@ export function HomeExperience() {
                 Pick a doctor, choose an open hour in Asia/Karachi, and keep every update in one workspace.
               </p>
               <div className="mt-8 flex flex-wrap justify-center gap-3">
-                <Button asChild className="h-12 px-6 text-base">
+                <Button asChild size="lg">
                   <Link href="/doctors">
                     <span>Find a doctor</span>
-                    <PillArrow />
+                    <ButtonArrow />
                   </Link>
                 </Button>
-                <Button variant="outline" asChild className="h-12 bg-white px-6 text-base">
+                <Button variant="light" asChild size="lg">
                   <Link href="/register">
                     <Users size={16} aria-hidden="true" />
                     <span>Create account</span>
@@ -880,7 +912,7 @@ export function HomeExperience() {
                 <div className="relative aspect-[16/10] w-full overflow-hidden">
                   <Image
                     src={guide.src}
-                    alt={guide.title}
+                    alt=""
                     fill
                     sizes="(min-width: 768px) 32vw, 100vw"
                     className="object-cover"

@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     db_max_overflow: int = 10
     db_pool_timeout: int = 30
     db_pool_recycle: int = 1800
+    clinic_timezone: str = "Asia/Karachi"
+    # Shared with the Next.js BFF. When set, the API trusts the client IP the BFF forwards in
+    # X-Forwarded-For (for rate limiting) only on requests carrying this secret. Empty = never trust it.
+    proxy_shared_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode="after")

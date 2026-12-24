@@ -2,28 +2,153 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 const backend = process.env.BACKEND_API_URL ?? "http://localhost:8000";
+const proxySecret = process.env.PROXY_SHARED_SECRET ?? "";
 const secure = process.env.NODE_ENV === "production";
 const cookieOptions = { httpOnly: true, secure, sameSite: "lax" as const, path: "/" };
+// Keep in step with the API's ACCESS_TOKEN_MINUTES / REFRESH_TOKEN_DAYS.
+const accessMaxAge = Number(process.env.ACCESS_TOKEN_MINUTES ?? 15) * 60;
+const refreshMaxAge = Number(process.env.REFRESH_TOKEN_DAYS ?? 14) * 24 * 60 * 60;
+
+/** Only these API areas are reachable through the browser-facing proxy. */
+const ALLOWED_PREFIXES = ["auth/", "specialties", "doctors", "appointments", "doctor/", "admin/"];
+const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 type Context = { params: Promise<{ path: string[] }> };
+type TokenPair = { access_token: string; refresh_token: string; user: unknown };
+
+/** Concurrent 401s that carry the same refresh token share one rotation instead of racing. */
+const inflightRefresh = new Map<string, Promise<TokenPair | null>>();
+
+function refreshTokens(refresh: string, request: NextRequest): Promise<TokenPair | null> {
+  const existing = inflightRefresh.get(refresh);
+  if (existing) return existing;
+  const pending = fetch(`${backend}/api/v1/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...proxyHeaders(request) },
+    body: JSON.stringify({ refresh_token: refresh }),
+    cache: "no-store",
+  })
+    .then(async (response) => (response.ok ? ((await response.json()) as TokenPair) : null))
+    .catch(() => null)
+    .finally(() => {
+      // Keep the result briefly so requests that arrive just after rotation reuse it.
+      setTimeout(() => inflightRefresh.delete(refresh), 5_000);
+    });
+  inflightRefresh.set(refresh, pending);
+  return pending;
+}
+
+function clientIp(request: NextRequest): string | undefined {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || undefined;
+}
+
+function proxyHeaders(request: NextRequest): Record<string, string> {
+  if (!proxySecret) return {};
+  const ip = clientIp(request);
+  return { "X-CareSlot-Proxy": proxySecret, ...(ip ? { "X-Forwarded-For": ip } : {}) };
+}
+
+function setSessionCookies(response: NextResponse, tokens: TokenPair) {
+  response.cookies.set("care_access", tokens.access_token, { ...cookieOptions, maxAge: accessMaxAge });
+  response.cookies.set("care_refresh", tokens.refresh_token, { ...cookieOptions, maxAge: refreshMaxAge });
+}
+
+function clearSessionCookies(response: NextResponse) {
+  response.cookies.delete("care_access");
+  response.cookies.delete("care_refresh");
+}
+
+function errorResponse(status: number, code: string, message: string) {
+  return NextResponse.json({ error: { code, message } }, { status });
+}
+
+/** Rejects cross-site state-changing requests: the Origin must match the host serving the app. */
+function isCrossSite(request: NextRequest): boolean {
+  if (!STATE_CHANGING.has(request.method)) return false;
+  const origin = request.headers.get("origin");
+  if (!origin) return request.headers.get("sec-fetch-site") === "cross-site";
+  try {
+    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    return new URL(origin).host !== host;
+  } catch {
+    return true;
+  }
+}
 
 async function proxy(request: NextRequest, context: Context): Promise<NextResponse> {
   const { path } = await context.params;
   const pathName = path.join("/");
-  const endpoint = `${backend}/api/v1/${pathName}${request.nextUrl.search}`;
+
+  if (!ALLOWED_PREFIXES.some((prefix) => pathName === prefix.replace(/\/$/, "") || pathName.startsWith(prefix))) {
+    return errorResponse(404, "not_found", "Not found");
+  }
+  if (isCrossSite(request)) {
+    return errorResponse(403, "forbidden_origin", "Cross-site requests are not allowed");
+  }
+
   const jar = await cookies();
   const access = jar.get("care_access")?.value;
   const refresh = jar.get("care_refresh")?.value;
+
+  // Session probe for the UI: answers 200 with `user: null` instead of a 401 when signed out.
+  if (pathName === "auth/session" && request.method === "GET") {
+    if (!access && !refresh) return NextResponse.json({ user: null });
+    const me = await forward(request, "auth/me", access);
+    if (me.ok) return NextResponse.json({ user: await me.json() });
+    if (me.status === 401 && refresh) {
+      const tokens = await refreshTokens(refresh, request);
+      if (tokens) {
+        const response = NextResponse.json({ user: tokens.user });
+        setSessionCookies(response, tokens);
+        return response;
+      }
+    }
+    const response = NextResponse.json({ user: null });
+    if (me.status === 401) clearSessionCookies(response);
+    return response;
+  }
+
   const isAuth = ["auth/login", "auth/register", "auth/refresh"].includes(pathName);
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
 
+  let upstream = await forward(request, pathName, isAuth ? undefined : access, body);
+  let rotated: TokenPair | null = null;
+  if (upstream.status === 401 && refresh && !isAuth) {
+    rotated = await refreshTokens(refresh, request);
+    if (rotated) upstream = await forward(request, pathName, rotated.access_token, body);
+  }
+
+  if (isAuth && upstream.ok) {
+    const tokens = (await upstream.json()) as TokenPair;
+    const response = NextResponse.json({ user: tokens.user }, { status: upstream.status });
+    setSessionCookies(response, tokens);
+    return response;
+  }
+
+  if (pathName === "auth/logout") {
+    const response = new NextResponse(null, { status: upstream.ok ? upstream.status : 204 });
+    clearSessionCookies(response);
+    return response;
+  }
+
+  const responseBody = upstream.status === 204 ? null : await upstream.text();
+  const response = new NextResponse(responseBody, {
+    status: upstream.status,
+    headers: { "Content-Type": upstream.headers.get("Content-Type") ?? "application/json" },
+  });
+  if (rotated) setSessionCookies(response, rotated);
+  else if (upstream.status === 401 && refresh) clearSessionCookies(response);
+  return response;
+}
+
+function forward(request: NextRequest, pathName: string, token?: string, body?: string) {
   const idempotencyKey = request.headers.get("Idempotency-Key");
   const requestId = request.headers.get("X-Request-ID");
-
-  const send = (token?: string) => fetch(endpoint, {
-    method: request.method,
+  return fetch(`${backend}/api/v1/${pathName}${request.nextUrl.search}`, {
+    method: pathName === "auth/me" ? "GET" : request.method,
     headers: {
       "Content-Type": "application/json",
+      ...proxyHeaders(request),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       ...(requestId ? { "X-Request-ID": requestId } : {}),
@@ -31,46 +156,6 @@ async function proxy(request: NextRequest, context: Context): Promise<NextRespon
     body,
     cache: "no-store",
   });
-
-  let upstream = await send(isAuth ? undefined : access);
-  let rotated: { access_token: string; refresh_token: string; user: unknown } | undefined;
-  if (upstream.status === 401 && refresh && !isAuth) {
-    const refreshResponse = await fetch(`${backend}/api/v1/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refresh }),
-      cache: "no-store",
-    });
-    if (refreshResponse.ok) {
-      const tokens = await refreshResponse.json() as { access_token: string; refresh_token: string; user: unknown };
-      rotated = tokens;
-      upstream = await send(tokens.access_token);
-    }
-  }
-
-  const authResponse = isAuth && upstream.ok && pathName !== "auth/refresh";
-  if ((pathName === "auth/refresh" && upstream.ok) || authResponse) {
-    const tokens = rotated ?? await upstream.json();
-    const response = NextResponse.json({ user: tokens.user }, { status: upstream.status });
-    response.cookies.set("care_access", tokens.access_token, { ...cookieOptions, maxAge: 15 * 60 });
-    response.cookies.set("care_refresh", tokens.refresh_token, { ...cookieOptions, maxAge: 14 * 24 * 60 * 60 });
-    return response;
-  }
-
-  if (pathName === "auth/logout") {
-    const response = new NextResponse(null, { status: upstream.status });
-    response.cookies.delete("care_access");
-    response.cookies.delete("care_refresh");
-    return response;
-  }
-
-  const responseBody = upstream.status === 204 ? null : await upstream.text();
-  const response = new NextResponse(responseBody, { status: upstream.status, headers: { "Content-Type": upstream.headers.get("Content-Type") ?? "application/json" } });
-  if (rotated) {
-    response.cookies.set("care_access", rotated.access_token, { ...cookieOptions, maxAge: 15 * 60 });
-    response.cookies.set("care_refresh", rotated.refresh_token, { ...cookieOptions, maxAge: 14 * 24 * 60 * 60 });
-  }
-  return response;
 }
 
 export const GET = proxy;

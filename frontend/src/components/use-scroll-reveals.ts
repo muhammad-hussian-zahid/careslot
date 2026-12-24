@@ -3,11 +3,11 @@
 import { useEffect } from "react";
 
 /**
- * Observes elements marked with `[data-reveal]` and adds `.is-in` once when near or past the viewport.
+ * Observes elements marked with `[data-reveal]` or `[data-reveal-stagger]` and adds `.is-in` once when near or past the viewport.
  */
 export function useScrollReveals(deps: readonly unknown[] = []) {
   useEffect(() => {
-    const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-reveal]:not(.is-in)"));
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-reveal]:not(.is-in), [data-reveal-stagger]:not(.is-in)"));
     if (!nodes.length) return;
 
     if (
