@@ -193,3 +193,11 @@ def test_list_appointments_avoids_n_plus_one_queries(client, db_session, seeded)
     assert len(res.json()) == 25
     assert res.json()[0]["doctor_name"] == "Dr. Test"
     assert sql_count <= 2
+
+
+def test_naive_database_times_are_returned_as_explicit_utc():
+    """SQLite returns naive datetimes; without an offset, browsers would show the wrong clinic time."""
+    from app.schemas import SlotOut
+
+    slot = SlotOut(starts_at=datetime(2030, 1, 2, 6), ends_at=datetime(2030, 1, 2, 6, 30))
+    assert slot.model_dump(mode="json") == {"starts_at": "2030-01-02T06:00:00Z", "ends_at": "2030-01-02T06:30:00Z"}

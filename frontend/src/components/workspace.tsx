@@ -70,16 +70,24 @@ function useActiveSection(ids: string[]) {
       .split("|")
       .map((id) => document.getElementById(id))
       .filter((el): el is HTMLElement => Boolean(el));
-    if (!sections.length || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActive(visible[0].target.id);
-      },
-      { rootMargin: "-20% 0px -60% 0px" },
-    );
-    sections.forEach((section) => observer.observe(section));
-    return () => observer.disconnect();
+    if (!sections.length) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const line = window.innerHeight * 0.35;
+      const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      const passed = sections.filter((section) => section.getBoundingClientRect().top <= line);
+      setActive((atEnd ? sections.at(-1)! : (passed.at(-1) ?? sections[0])).id);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", schedule, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      cancelAnimationFrame(frame);
+    };
   }, [key]);
   return active;
 }
@@ -141,7 +149,7 @@ export function WorkspaceShell({
         <div className="min-w-0">
           <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div className="min-w-0">
-              <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">{title}</h1>
+              <h1 className="text-[clamp(2.1rem,4vw,3.5rem)] font-semibold leading-[1.04] tracking-[-0.045em] text-foreground">{title}</h1>
               <p className="mt-2 max-w-2xl text-base text-muted-foreground">{description}</p>
             </div>
             {actions ? <div className="shrink-0">{actions}</div> : null}
@@ -162,7 +170,7 @@ export function StatStrip({ items, loading }: { items: { label: string; value: n
           {loading ? (
             <span aria-hidden="true" className="mt-2 block h-9 w-12 animate-pulse rounded-lg bg-secondary" />
           ) : (
-            <p className={cn("mt-1 text-3xl font-bold tabular-nums tracking-tight", item.tone === "primary" ? "text-primary" : "text-foreground")}>
+            <p className={cn("mt-1 text-4xl font-semibold tabular-nums tracking-[-0.04em]", item.tone === "primary" ? "text-primary" : "text-foreground")}>
               {item.value}
             </p>
           )}
@@ -176,7 +184,7 @@ export function SectionHeading({ id, title, description, action }: { id?: string
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h2 id={id} className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+        <h2 id={id} className="text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-[1.75rem]">
           {title}
         </h2>
         {description ? <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</p> : null}

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { Appointment, AppointmentStatus, TimeOff, User } from "@/lib/types";
+import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -175,28 +176,12 @@ function DoctorWorkspace({ user }: { user: User }) {
           title="Visits"
           description="Times are clinic time, Asia/Karachi."
           action={
-            <div className="flex max-w-full overflow-x-auto rounded-full bg-surface p-1 [scrollbar-width:none]" role="group" aria-label="Show visits">
-              {(
-                [
-                  ["all", "All"],
-                  ["pending", "To confirm"],
-                  ["confirmed", "Confirmed"],
-                  ["completed", "Completed"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={filter === key}
-                  onClick={() => setFilter(key)}
-                  className={`min-h-9 shrink-0 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-200 ${
-                    filter === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Show visits"
+              options={[["all", "All"], ["pending", "To confirm"], ["confirmed", "Confirmed"], ["completed", "Completed"]] as const}
+              value={filter}
+              onChange={setFilter}
+            />
           }
         />
 

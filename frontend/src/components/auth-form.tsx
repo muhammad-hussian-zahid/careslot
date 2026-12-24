@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -8,6 +7,7 @@ import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from "lucide-re
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { safeNextPath } from "@/lib/format";
+import { SlotWindow } from "@/components/slot-window";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -53,9 +53,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   return (
     <div className="min-h-[calc(100svh-74px)] bg-background py-8 sm:py-12">
-      <div className="mx-auto grid max-w-6xl items-stretch gap-8 px-5 sm:px-8 md:grid-cols-12">
+      <div className="mx-auto grid max-w-7xl items-stretch gap-8 px-5 sm:px-8 md:grid-cols-12">
         <div className="flex flex-col justify-center md:col-span-6 lg:col-span-5">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          <h1 className="text-[clamp(2.25rem,4.4vw,3.75rem)] font-semibold leading-[1.02] tracking-[-0.045em] text-foreground">
             {registering ? "Create your patient account" : "Sign in to CareSlot"}
           </h1>
           <p className="mt-2.5 text-base text-muted-foreground">
@@ -166,23 +166,17 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           </form>
         </div>
 
-        <div className="relative hidden overflow-hidden rounded-3xl bg-surface md:col-span-6 md:block lg:col-span-7">
-          <Image
-            src="/images/clinic-consult-desk.jpg"
-            alt="Doctor seated in a calm modern clinic consultation office"
-            fill
-            sizes="(min-width: 768px) 50vw, 100vw"
-            className="photo-drift-hero object-cover"
-          />
-          <div className="absolute inset-x-4 bottom-4 rounded-2xl bg-white/95 p-7 text-foreground">
-            <h2 className="text-2xl font-bold leading-snug">
-              Clear schedules for patients, doctors, and clinic staff.
-            </h2>
-            <p className="mt-2 max-w-md text-sm text-muted-foreground">
-              Book real clinic openings in Asia/Karachi and track confirmations from your personal workspace.
-            </p>
-          </div>
-        </div>
+        <SlotWindow
+          src="/images/clinic-consult-desk.jpg"
+          alt="A doctor in a white coat with a stethoscope, listening at her desk"
+          sizes="(min-width: 1024px) 50vw, 100vw"
+          imageClassName="object-[50%_30%]"
+          className="hidden min-h-[640px] rounded-3xl border-4 border-primary md:col-span-6 md:grid lg:col-span-7"
+        >
+          <p className="flex h-full items-end p-5 text-[clamp(1.25rem,2.2vw,2rem)] font-semibold leading-[1.1] tracking-[-0.035em] text-[#00111e]">
+            {registering ? "Your first slot is one step away" : "Your visits, right where you left them"}
+          </p>
+        </SlotWindow>
       </div>
     </div>
   );

@@ -115,7 +115,7 @@ export function SiteHeader() {
               href={item.href}
               aria-current={isCurrent(item.href) ? "page" : undefined}
               className={cn(
-                "relative rounded-full px-3.5 py-2 text-[15px] font-medium transition-colors duration-200",
+                "group/nav relative rounded-full px-3.5 py-2 text-[15px] font-medium transition-colors duration-200",
                 isCurrent(item.href) ? "text-primary" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -124,7 +124,7 @@ export function SiteHeader() {
                 aria-hidden="true"
                 className={cn(
                   "absolute inset-x-3.5 -bottom-0.5 h-0.5 origin-left rounded-full bg-primary transition-transform duration-500 ease-expo",
-                  isCurrent(item.href) ? "scale-x-100" : "scale-x-0",
+                  isCurrent(item.href) ? "scale-x-100" : "scale-x-0 group-hover/nav:scale-x-100",
                 )}
               />
             </Link>

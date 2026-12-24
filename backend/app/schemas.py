@@ -1,10 +1,19 @@
-from datetime import date, datetime, time
-from typing import Literal
+from datetime import UTC, date, datetime, time
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
 Role = Literal["patient", "doctor", "admin"]
 AppointmentStatus = Literal["pending", "confirmed", "completed", "cancelled", "no_show"]
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+# Instants in responses always carry an explicit UTC offset, even when the database driver returns
+# naive values (SQLite), so browsers never read them as local time.
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 
 class UserCreate(BaseModel):
@@ -80,8 +89,8 @@ class TimeOffInput(BaseModel):
 
 class TimeOffOut(BaseModel):
     id: int
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: UtcDatetime
+    ends_at: UtcDatetime
     reason: str
     model_config = ConfigDict(from_attributes=True)
 
@@ -100,8 +109,8 @@ class AppointmentOut(BaseModel):
     id: int
     doctor_id: int
     patient_id: int
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: UtcDatetime
+    ends_at: UtcDatetime
     status: AppointmentStatus
     reason: str
     doctor_name: str | None = None
@@ -110,8 +119,8 @@ class AppointmentOut(BaseModel):
 
 
 class SlotOut(BaseModel):
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: UtcDatetime
+    ends_at: UtcDatetime
 
 
 class DaySlotsOut(BaseModel):
@@ -128,5 +137,5 @@ class AppointmentEventOut(BaseModel):
     from_status: str | None
     to_status: str
     note: str
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = ConfigDict(from_attributes=True)

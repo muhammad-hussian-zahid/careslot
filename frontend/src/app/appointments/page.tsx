@@ -6,11 +6,13 @@ import { CalendarDays, Clock3, History, Plus, RefreshCw, X } from "lucide-react"
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import {
+  CLINIC_TZ,
   clinicTodayIso,
   formatDate,
   formatDateTime,
   formatDayMonth,
   formatDayNumber,
+  formatLongDay,
   formatTime,
   formatWeekdayOf,
   formatWeekdayShort,
@@ -20,12 +22,14 @@ import {
 import type { Appointment, AppointmentEvent, DaySlots } from "@/lib/types";
 import { Button, ButtonArrow } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/badge";
+import { Segmented } from "@/components/ui/segmented";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/confirm-dialog";
-import { RoleGate, Skeleton, StatStrip } from "@/components/workspace";
+import { RoleGate, Skeleton } from "@/components/workspace";
 
 type Filter = "active" | "past" | "all";
 const isActive = (a: Appointment) => a.status === "pending" || a.status === "confirmed";
+const longDate = (iso: string) => formatLongDay(new Intl.DateTimeFormat("en-CA", { timeZone: CLINIC_TZ }).format(new Date(iso)));
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 
 export default function AppointmentsPage() {
@@ -142,15 +146,17 @@ function PatientAppointments() {
     }
   }
 
-  const activeCount = appointments.filter(isActive).length;
+  const nextVisit = appointments
+    .filter((a) => isActive(a) && new Date(a.starts_at).getTime() > Date.now())
+    .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
   const visible = appointments.filter((a) => (filter === "active" ? isActive(a) : filter === "past" ? !isActive(a) : true));
 
   return (
     <div className="min-h-[80svh] bg-background pb-20 pt-6 sm:pt-10">
-      <div className="mx-auto max-w-5xl px-5 sm:px-8">
+      <div className="mx-auto max-w-7xl px-5 sm:px-8">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">My appointments</h1>
+            <h1 className="text-[clamp(2.5rem,6vw,5rem)] font-semibold leading-[0.98] tracking-[-0.055em] text-foreground">My appointments</h1>
             <p className="mt-2 text-base text-muted-foreground">Reschedule or cancel up to 2 hours before a visit. Times are clinic time.</p>
           </div>
           <Button asChild size="lg" className="self-start sm:self-auto">
@@ -161,38 +167,34 @@ function PatientAppointments() {
           </Button>
         </div>
 
-        <div className="mt-8">
-          <StatStrip
-            loading={loading}
-            items={[
-              { label: "Upcoming", value: activeCount },
-              { label: "Waiting to confirm", value: appointments.filter((a) => a.status === "pending").length, tone: "primary" },
-              { label: "Completed", value: appointments.filter((a) => a.status === "completed").length },
-            ]}
-          />
-        </div>
+        {loading ? (
+          <Skeleton className="mt-10 h-64 rounded-3xl" />
+        ) : (
+          nextVisit && (
+            <section aria-labelledby="next-visit" className="ticket-in mt-10 grid gap-8 rounded-3xl bg-primary p-6 text-white sm:p-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] md:items-end">
+              <div>
+                <h2 id="next-visit" className="text-lg font-semibold text-[#4bbedd]">Your next visit</h2>
+                <p className="mt-6 text-[clamp(3.25rem,8.5vw,6.5rem)] font-semibold tabular-nums leading-[0.9] tracking-[-0.06em]">{formatTime(nextVisit.starts_at)}</p>
+                <p className="mt-4 text-xl font-medium tracking-tight sm:text-2xl">{longDate(nextVisit.starts_at)}</p>
+              </div>
+              <div className="rounded-2xl bg-white/10 p-5 sm:p-6">
+                <p className="text-xl font-semibold tracking-tight">{nextVisit.doctor_name ?? "Clinic appointment"}</p>
+                <p className="mt-1 text-base text-[#cfe1ef]">
+                  {nextVisit.status === "pending" ? "Held for you, waiting for the clinic to confirm" : "Confirmed by the clinic"}
+                </p>
+                {nextVisit.reason && <p className="mt-4 text-base">{nextVisit.reason}</p>}
+              </div>
+            </section>
+          )
+        )}
 
-        <div className="mt-10 flex w-fit max-w-full overflow-x-auto rounded-full bg-surface p-1 [scrollbar-width:none]" role="group" aria-label="Show appointments">
-          {(
-            [
-              ["active", "Upcoming"],
-              ["past", "Past and cancelled"],
-              ["all", "All"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-              className={`min-h-10 shrink-0 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-200 ${
-                filter === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Show appointments"
+          options={[["active", "Upcoming"], ["past", "Past and cancelled"], ["all", "All"]] as const}
+          value={filter}
+          onChange={setFilter}
+          className="mt-12"
+        />
 
         {error && (
           <p role="alert" className="mt-6 rounded-2xl bg-red-50 p-4 text-sm font-medium text-red-800">
@@ -313,7 +315,7 @@ function PatientAppointments() {
                                     >
                                       <span className="block font-medium">{formatWeekdayShort(day.day)}</span>
                                       <span className="mt-0.5 block text-sm font-bold tabular-nums">{formatDayMonth(day.day)}</span>
-                                      <span className="mt-0.5 block tabular-nums opacity-80">{day.slots.length ? `${day.slots.length} open` : "Full"}</span>
+                                      <span className="mt-0.5 block tabular-nums opacity-80">{day.slots.length ? `${day.slots.length} open` : "None"}</span>
                                     </button>
                                   );
                                 })}

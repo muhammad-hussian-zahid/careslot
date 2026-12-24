@@ -3,11 +3,11 @@
 import { useEffect } from "react";
 
 /**
- * Observes elements marked with `[data-reveal]` or `[data-reveal-stagger]` and adds `.is-in` once when near or past the viewport.
+ * Observes elements marked with `[data-reveal]` or `[data-reveal-stagger]` and adds `.is-in` once when they enter (or are already past) the viewport.
  */
 export function useScrollReveals(deps: readonly unknown[] = []) {
   useEffect(() => {
-    const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-reveal]:not(.is-in), [data-reveal-stagger]:not(.is-in)"));
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-reveal]:not(.is-in), [data-reveal-stagger]:not(.is-in), [data-reveal-wordmark]:not(.is-in)"));
     if (!nodes.length) return;
 
     if (
@@ -22,7 +22,7 @@ export function useScrollReveals(deps: readonly unknown[] = []) {
       for (const node of nodes) {
         if (node.classList.contains("is-in")) continue;
         const rect = node.getBoundingClientRect();
-        if (rect.top <= window.innerHeight + 80) {
+        if (rect.top <= window.innerHeight * 0.92) {
           node.classList.add("is-in");
         }
       }
@@ -31,12 +31,12 @@ export function useScrollReveals(deps: readonly unknown[] = []) {
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting && entry.boundingClientRect.top > window.innerHeight) continue;
+          if (!entry.isIntersecting && entry.boundingClientRect.top > window.innerHeight * 0.92) continue;
           entry.target.classList.add("is-in");
           observer.unobserve(entry.target);
         }
       },
-      { rootMargin: "120px 0px 120px 0px", threshold: 0.01 },
+      { rootMargin: "0px 0px -8% 0px", threshold: 0.01 },
     );
 
     revealVisibleOrPassed();

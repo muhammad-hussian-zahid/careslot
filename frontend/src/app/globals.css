@@ -41,6 +41,12 @@ body {
   line-height: 1.55;
 }
 
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
 button,
 input,
 select,
@@ -75,10 +81,6 @@ textarea {
     transform: translateY(16px);
     animation: hero-rise 600ms var(--ease-out) forwards;
     animation-delay: var(--load-delay, 220ms);
-  }
-  .js [data-shutter] {
-    clip-path: inset(0 0 100% 0);
-    animation: hero-shutter 920ms var(--ease-expo) 120ms forwards;
   }
   .js [data-reveal] {
     opacity: 0;
@@ -155,26 +157,6 @@ textarea {
   }
 }
 
-/* Heltro continuous horizontal marquee */
-@keyframes heltro-marquee {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-.marquee-track {
-  display: flex;
-  width: max-content;
-  animation: heltro-marquee 30s linear infinite;
-}
-
-.marquee-wrapper:hover .marquee-track {
-  animation-play-state: paused;
-}
-
 @keyframes hero-line-up {
   to {
     transform: none;
@@ -184,11 +166,6 @@ textarea {
   to {
     opacity: 1;
     transform: none;
-  }
-}
-@keyframes hero-shutter {
-  to {
-    clip-path: inset(0);
   }
 }
 
@@ -201,9 +178,6 @@ textarea {
     animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
   }
-  .marquee-track {
-    animation: none !important;
-  }
 }
 
 /* Mobile menu: links rise in one after another */
@@ -214,4 +188,188 @@ textarea {
     opacity: 0;
     transform: translateY(14px);
   }
+}
+
+/* ---- The slot system ---- */
+
+/* Booked covers slide away to show the photograph behind the appointment grid. */
+.slot-cover {
+  transform: scaleY(0);
+  transform-origin: top;
+}
+.slot-window-photo {
+  transform: translate3d(calc(var(--mx, 0) * -22px), calc(var(--my, 0) * -22px), 0);
+  transition: transform 900ms var(--ease-expo);
+}
+@keyframes slot-open {
+  from {
+    transform: scaleY(1);
+  }
+}
+/* A held slot closes from the top down, the way a day fills up. */
+@keyframes slot-fill {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes story-land {
+  0% {
+    transform: scale(0.86);
+  }
+}
+
+/* One slot opens into a full-screen photograph; --p comes from useScrollProgress. */
+.slot-opens {
+  --open: min(1, calc(var(--p, 1) * 1.45));
+}
+.slot-opens-photo {
+  --close: calc(1 - var(--open));
+  clip-path: inset(calc(var(--close) * 18%) calc(var(--close) * 42%) calc(var(--close) * 18%) calc(var(--close) * 42%) round calc(var(--close) * 28px));
+}
+.slot-opens-photo img {
+  /* Starts with the doctor's face centred in the narrow slot, then settles into the full frame. */
+  translate: calc((1 - var(--open)) * var(--face-x, 15%)) calc((1 - var(--open)) * var(--face-y, 15%));
+  scale: calc(1.18 - 0.18 * var(--open));
+}
+.slot-opens-words span {
+  translate: calc(var(--open) * var(--away-x, 0) * 42vw) calc(var(--open) * var(--away-y, 0) * 30svh);
+}
+.slot-opens-words span:first-child {
+  --away-y: -1;
+}
+.slot-opens-words span:last-child {
+  --away-y: 1;
+}
+.slot-opens-copy {
+  --show: clamp(0, calc((var(--p, 1) - 0.62) * 5), 1);
+  opacity: var(--show);
+  translate: 0 calc((1 - var(--show)) * 40px);
+}
+@media (max-width: 1023px) {
+  .slot-opens-photo {
+    clip-path: inset(calc(var(--close) * 29%) calc(var(--close) * 30%) calc(var(--close) * 27%) calc(var(--close) * 30%) round calc(var(--close) * 24px));
+  }
+}
+@media (min-width: 1024px) {
+  .slot-opens-words span:first-child {
+    --away-x: -1;
+    --away-y: 0;
+  }
+  .slot-opens-photo img {
+    --face-x: 13%;
+    --face-y: 6%;
+  }
+  .slot-opens-words span:last-child {
+    --away-x: 1;
+    --away-y: 0;
+  }
+}
+
+.board-slot {
+  transition:
+    background-color 200ms var(--ease-out),
+    color 200ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .js .slot-cover {
+    animation: slot-open 900ms var(--ease-expo) both;
+    animation-delay: calc(350ms + var(--i, 0) * 95ms);
+    transform-origin: top;
+  }
+  .js .board-slot {
+    transform-origin: bottom;
+    animation: slot-fill 620ms var(--ease-expo) both;
+    animation-delay: var(--d, 0ms);
+  }
+  .js .week-fill {
+    transform-origin: bottom;
+    animation: slot-fill 800ms var(--ease-expo) both;
+    animation-delay: calc(120ms + var(--i, 0) * 50ms);
+  }
+  .ticket-in {
+    animation: ticket-in 620ms var(--ease-expo) both;
+  }
+  .check-draw {
+    stroke-dasharray: 1;
+    animation: check-draw 700ms var(--ease-expo) 350ms both;
+  }
+  .story-block {
+    animation: story-land 620ms var(--ease-expo) both;
+  }
+  .js .slot-skyline[data-reveal] {
+    opacity: 1;
+    transform: none;
+  }
+  .js .slot-skyline > span {
+    transform: scaleY(0);
+    transition: transform 1100ms var(--ease-expo) calc(var(--i) * 40ms);
+  }
+  .js .slot-skyline.is-in > span {
+    transform: none;
+  }
+  .js .wordmark > span > span {
+    display: inline-block;
+    transform: translateY(105%);
+    transition: transform 1000ms var(--ease-expo) calc(var(--i) * 55ms);
+  }
+  .js .wordmark.is-in > span > span {
+    transform: none;
+  }
+  .page-enter {
+    animation: page-enter 420ms var(--ease-out) both;
+  }
+}
+@keyframes page-enter {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ticket-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.98);
+  }
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Toasts: ocean blue for success and info, midnight navy with a coral icon for problems. */
+.site-toaster[data-sonner-toaster][data-theme] {
+  --normal-bg: #013a65;
+  --normal-border: #013a65;
+  --normal-text: #ffffff;
+  --success-bg: #013a65;
+  --success-border: #013a65;
+  --success-text: #ffffff;
+  --info-bg: #013a65;
+  --info-border: #013a65;
+  --info-text: #ffffff;
+  --warning-bg: #00111e;
+  --warning-border: #00111e;
+  --warning-text: #ffffff;
+  --error-bg: #00111e;
+  --error-border: #00111e;
+  --error-text: #ffffff;
+  --border-radius: 16px;
+  font-family: inherit;
+}
+.site-toaster [data-sonner-toast][data-styled="true"] {
+  gap: 10px;
+  padding: 16px 18px;
+  font-size: 15px;
+  box-shadow: 0 12px 32px rgb(0 17 30 / 0.22);
+}
+.site-toaster [data-sonner-toast] [data-icon] {
+  color: #4bbedd;
+}
+.site-toaster [data-sonner-toast][data-type="error"] [data-icon],
+.site-toaster [data-sonner-toast][data-type="warning"] [data-icon] {
+  color: #ff9d92;
 }

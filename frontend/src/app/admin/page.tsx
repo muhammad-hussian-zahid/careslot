@@ -7,6 +7,7 @@ import { api, errorMessage } from "@/lib/api";
 import { formatDateTime, statusLabel } from "@/lib/format";
 import type { Appointment, AppointmentStatus, Doctor, Specialty } from "@/lib/types";
 import { StatusBadge } from "@/components/ui/badge";
+import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Select } from "@/components/ui/select";
@@ -256,27 +257,12 @@ function AdminWorkspace() {
           title="Appointments"
           description="Completed, cancelled and no-show are final statuses."
           action={
-            <div className="flex rounded-full bg-surface p-1" role="group" aria-label="Show appointments">
-              {(
-                [
-                  ["upcoming", "Active"],
-                  ["past", "Closed"],
-                  ["all", "All"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={view === key}
-                  onClick={() => setView(key)}
-                  className={`min-h-9 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-200 ${
-                    view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Show appointments"
+              options={[["upcoming", "Active"], ["past", "Closed"], ["all", "All"]] as const}
+              value={view}
+              onChange={setView}
+            />
           }
         />
 

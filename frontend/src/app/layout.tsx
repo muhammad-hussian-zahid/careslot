@@ -41,7 +41,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           </main>
           <SiteFooter />
         </ConfirmProvider>
-        <Toaster theme="light" position="top-right" richColors />
+        <Toaster theme="light" position="top-right" offset={{ top: 86, right: 24 }} mobileOffset={{ top: 82 }} richColors className="site-toaster" />
       </body>
     </html>
   );

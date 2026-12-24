@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { CalendarClock, Clock3, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
-import { initials as getInitials } from "@/lib/format";
 import type { Doctor, Specialty } from "@/lib/types";
 import { Button, ButtonArrow } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Segmented } from "@/components/ui/segmented";
+import { WeekStrip } from "@/components/week-strip";
+import { useOpenings } from "@/components/use-openings";
 import { Skeleton } from "@/components/workspace";
 import { useScrollReveals } from "@/components/use-scroll-reveals";
 
@@ -22,7 +22,9 @@ export default function DoctorsPage() {
 
   const requestId = useRef(0);
 
-  useScrollReveals([doctors.length, loading]);
+  const { openings, loading: openingsLoading } = useOpenings(doctors);
+
+  useScrollReveals([doctors, loading]);
 
   /** Loads the directory for the given filters and mirrors them in the URL so results can be shared. */
   async function loadDoctors(searchValue = search, specialtyValue = specialtyId, updateUrl = true) {
@@ -63,110 +65,48 @@ export default function DoctorsPage() {
 
   return (
     <div className="min-h-[80svh] bg-background">
-      <section className="bg-background pt-4 sm:pt-8">
-        <div className="mx-auto max-w-7xl rounded-3xl bg-[#e2ecf5] px-5 py-10 sm:px-10 lg:py-14">
-          <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
-            <div>
-              <h1 className="text-[clamp(2.1rem,4.4vw,3.6rem)] font-bold leading-[1.05] tracking-[-0.03em] text-foreground">
-                Find a doctor
-              </h1>
-              <p className="mt-3 max-w-2xl text-base leading-relaxed text-foreground">
-                Search by name or specialty, then book an open in-person time straight from the doctor&apos;s weekly schedule.
-              </p>
-            </div>
-            <p className="inline-flex w-fit items-center gap-2 rounded-full bg-white px-3.5 py-2 text-sm font-semibold text-foreground">
-              <CalendarClock size={15} className="text-primary" aria-hidden="true" />
-              All times in Asia/Karachi
-            </p>
-          </div>
-
+      <section className="mx-auto max-w-7xl px-5 pt-12 sm:px-8 lg:pt-20">
+        <h1 className="text-[clamp(2.75rem,7.5vw,6.5rem)] font-semibold leading-[0.96] tracking-[-0.055em] text-foreground">
+          <span className="hero-line-mask">
+            <span className="hero-line-inner">Find a doctor</span>
+          </span>
+        </h1>
+        <div className="mt-8 lg:mt-12">
           <form
             onSubmit={(event) => {
               event.preventDefault();
               void loadDoctors();
             }}
             role="search"
-            className="mt-8 grid gap-3 rounded-3xl bg-white p-3 sm:grid-cols-[minmax(0,1fr)_240px_auto] sm:p-4"
+            className="flex max-w-3xl items-center gap-2 rounded-full bg-[#dce9f4] p-1.5 pl-5 transition-shadow duration-300 focus-within:shadow-[0_0_0_3px_hsl(var(--primary))] sm:pl-6"
           >
-            <label className="min-w-0">
-              <span className="mb-1.5 block text-sm font-semibold text-foreground">Doctor or specialty</span>
-              <span className="relative block">
-                <Search
-                  size={16}
-                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  type="search"
-                  name="search"
-                  enterKeyHint="search"
-                  placeholder="Dr. Khan, cardiology, pediatrics…"
-                  className="pl-10"
-                />
-              </span>
-            </label>
-
-            <label>
-              <span className="mb-1.5 block text-sm font-semibold text-foreground">Specialty</span>
-                <Select
-                  value={specialtyId}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setSpecialtyId(next);
-                    void loadDoctors(search, next);
-                  }}
-                >
-                  <option value="">All specialties</option>
-                  {specialties.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </Select>
-            </label>
-
-            <Button type="submit" className="self-end">
-              <Search size={16} aria-hidden="true" />
+            <Search size={18} className="shrink-0 text-primary" aria-hidden="true" />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              type="search"
+              name="search"
+              enterKeyHint="search"
+              aria-label="Search by doctor or specialty"
+              placeholder="Name or specialty"
+              className="h-12 min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:h-14 sm:text-lg"
+            />
+            <Button type="submit" size="lg" className="sm:h-14 sm:px-8">
               Search
             </Button>
           </form>
 
           {specialties.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by specialty">
-              <button
-                type="button"
-                onClick={() => {
-                  setSpecialtyId("");
-                  void loadDoctors(search, "");
-                }}
-                className={`min-h-10 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-200 ${
-                  !specialtyId
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-white text-foreground hover:bg-primary hover:text-primary-foreground"
-                }`}
-              >
-                All specialties
-              </button>
-              {specialties.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setSpecialtyId(String(item.id));
-                    void loadDoctors(search, String(item.id));
-                  }}
-                  className={`min-h-10 cursor-pointer rounded-full px-4 text-sm font-semibold transition-colors duration-200 ${
-                    specialtyId === String(item.id)
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-white text-foreground hover:bg-primary hover:text-primary-foreground"
-                  }`}
-                >
-                  {item.name}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Filter by specialty"
+              options={[["", "All"] as const, ...specialties.map((item) => [String(item.id), item.name] as const)]}
+              value={specialtyId}
+              onChange={(next) => {
+                setSpecialtyId(next);
+                void loadDoctors(search, next);
+              }}
+              className="mt-4"
+            />
           )}
         </div>
       </section>
@@ -192,7 +132,7 @@ export default function DoctorsPage() {
               </button>
             )}
           </div>
-          <span className="text-sm text-muted-foreground">Open a doctor to see 7 days of open times</span>
+          <span className="text-sm text-muted-foreground">Next seven days, clinic time in Karachi</span>
         </div>
 
         {error && (
@@ -214,37 +154,22 @@ export default function DoctorsPage() {
                 key={doctor.id}
                 data-reveal
                 style={{ "--reveal-delay": `${Math.min(index * 55, 220)}ms` } as React.CSSProperties}
-                className="group/card relative grid gap-5 rounded-3xl bg-surface p-5 transition-colors duration-300 hover:bg-[#e2ecf5] md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-center md:p-6"
+                className="grid gap-6 rounded-3xl bg-surface p-5 transition-colors duration-500 hover:bg-[#dce9f4] sm:p-7 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:items-center lg:gap-12"
               >
-                <div
-                  aria-hidden="true"
-                  className="grid size-16 place-items-center rounded-2xl bg-card text-lg font-bold text-primary transition-colors duration-300 group-hover/card:bg-primary group-hover/card:text-primary-foreground"
-                >
-                  {getInitials(doctor.full_name)}
-                </div>
-
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h3 className="text-lg font-semibold text-foreground">{doctor.full_name}</h3>
-                    <span className="rounded-full bg-card px-3 py-0.5 text-sm font-semibold text-primary">
-                      {doctor.specialty_name}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 max-w-2xl text-base leading-relaxed text-foreground">
+                <div className="flex min-w-0 flex-col items-start">
+                  <h3 className="text-[clamp(1.6rem,2.8vw,2.4rem)] font-semibold leading-[1.1] tracking-[-0.04em] text-foreground">{doctor.full_name}</h3>
+                  <p className="mt-1 text-base font-semibold text-accent">{doctor.specialty_name}</p>
+                  <p className="mt-3 max-w-[52ch] text-base leading-relaxed text-foreground">
                     {doctor.bio || "In-person consultations with time to talk through your symptoms and next steps."}
                   </p>
-                  <p className="mt-2.5 inline-flex items-center gap-1.5 text-sm font-medium tabular-nums text-muted-foreground">
-                    <Clock3 size={15} className="text-primary" aria-hidden="true" />
-                    {doctor.consultation_minutes}-minute in-person visit
-                  </p>
+                  <Button asChild className="mt-5">
+                    <Link href={`/doctors/${doctor.id}`} aria-label={`See open times for ${doctor.full_name}`}>
+                      {doctor.consultation_minutes}-minute visit, see times
+                      <ButtonArrow />
+                    </Link>
+                  </Button>
                 </div>
-
-                <Button asChild className="md:justify-self-end">
-                  <Link href={`/doctors/${doctor.id}`} aria-label={`See open times for ${doctor.full_name}`}>
-                    See open times
-                    <ButtonArrow />
-                  </Link>
-                </Button>
+                <WeekStrip doctor={doctor} days={openings[doctor.id]} loading={openingsLoading} />
               </article>
             ))}
           </div>
