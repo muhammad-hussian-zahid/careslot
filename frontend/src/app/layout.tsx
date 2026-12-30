@@ -18,7 +18,7 @@ export const viewport: Viewport = { themeColor: "#013a65" };
 
 export const metadata: Metadata = {
   title: { default: "CareSlot | Book clinic appointments in Karachi", template: "%s | CareSlot" },
-  description: "Search trusted specialists, preview real clinic openings in Asia/Karachi, and book or reschedule appointments effortlessly.",
+  description: "See when Karachi clinic doctors are really free, hold a time online, and move or cancel it up to two hours before the visit.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

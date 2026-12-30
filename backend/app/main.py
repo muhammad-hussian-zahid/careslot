@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -69,6 +69,18 @@ async def validation_error(_: Request, exc: RequestValidationError) -> JSONRespo
 @app.exception_handler(IntegrityError)
 async def integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
     return JSONResponse(status_code=409, content={"error": {"code": "conflict", "message": "The requested change conflicts with existing data"}})
+
+
+@app.exception_handler(DataError)
+async def data_error(_: Request, exc: DataError) -> JSONResponse:
+    """A value PostgreSQL cannot store (an id beyond int4, a NUL byte) is bad input, not a server fault."""
+    return JSONResponse(status_code=422, content={"error": {"code": "invalid_value", "message": "A value in the request is out of range"}})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_: Request, exc: Exception) -> JSONResponse:
+    """Keep the error shape consistent for clients; Starlette still logs the traceback."""
+    return JSONResponse(status_code=500, content={"error": {"code": "server_error", "message": "Something went wrong. Please try again."}})
 
 
 @app.get("/health")

@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CalendarDays, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ShieldCheck } from "lucide-react";
 import { api, errorMessage, isUnauthenticated } from "@/lib/api";
 import {
-  CLINIC_TZ,
+  BOOKING_HORIZON_DAYS,
   addDaysIso,
+  clinicDayOf,
   clinicTodayIso,
   formatDayMonth,
   formatLongDay,
@@ -16,6 +17,7 @@ import {
   newIdempotencyKey,
 } from "@/lib/format";
 import type { Appointment, DaySlots, Doctor, User } from "@/lib/types";
+import { addToCalendar } from "@/lib/calendar";
 import { Button, ButtonArrow } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bookingHref } from "@/components/use-openings";
@@ -27,7 +29,6 @@ const DAYPARTS = [
   { name: "Evening", until: 24 },
 ];
 const clinicHour = (iso: string) => (new Date(iso).getUTCHours() + 5) % 24;
-const toClinicDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: CLINIC_TZ }).format(new Date(iso));
 
 /** `initialSlot` is an ISO start time from a "book this slot" link; it is preselected if still open. */
 export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: string }) {
@@ -38,7 +39,7 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
   const [viewer, setViewer] = useState<User | null | undefined>(undefined);
   const [linkedDay] = useState(() => {
     if (!initialSlot || Number.isNaN(Date.parse(initialSlot))) return todayIso;
-    const day = toClinicDay(initialSlot);
+    const day = clinicDayOf(initialSlot);
     return day > todayIso ? day : todayIso;
   });
   // Stay on the current week when the linked day is in it, so the strip starts from today.
@@ -166,7 +167,7 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
   }
 
   if (booked) {
-    const bookedDay = toClinicDay(booked.starts_at);
+    const bookedDay = clinicDayOf(booked.starts_at);
     return (
       <div className="mx-auto flex min-h-[80svh] max-w-7xl items-center px-2 pb-16 sm:px-3">
         <section className="ticket-in grid w-full gap-10 rounded-3xl bg-primary px-6 py-12 text-white sm:px-12 sm:py-16 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:items-center lg:px-16">
@@ -182,7 +183,7 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
               {doctor.full_name} still has to confirm. You can follow the status, move the visit or cancel it in My appointments.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Button asChild size="lg" variant="light" className="hover:bg-[#4bbedd] hover:text-[#00111e]">
+              <Button asChild size="lg" variant="light" >
                 <Link href="/appointments">
                   My appointments
                   <ButtonArrow tone="dark" />
@@ -192,6 +193,12 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
                 <Link href="/doctors">Find another doctor</Link>
               </Button>
             </div>
+            <h2 className="mt-12 text-xl font-semibold tracking-tight">Before you come</h2>
+            <ul className="mt-3 max-w-[48ch] space-y-2 text-base leading-relaxed">
+              <li>Bring recent test results, scans or prescriptions.</li>
+              <li>Note the medicines you take now, and any allergies.</li>
+              <li>If you get much worse before then, don&apos;t wait. Go to an emergency department.</li>
+            </ul>
           </div>
           <dl className="rounded-3xl bg-white p-7 text-foreground sm:p-9">
             <dt className="text-sm text-muted-foreground">{formatLongDay(bookedDay)}</dt>
@@ -201,6 +208,12 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
             <dd className="text-base text-muted-foreground">
               {doctor.specialty_name}, {doctor.consultation_minutes} minutes in person
             </dd>
+            <dd className="mt-8">
+              <Button size="lg" className="w-full" onClick={() => addToCalendar(booked, doctor.full_name)}>
+                <CalendarPlus size={18} aria-hidden="true" />
+                Add to calendar
+              </Button>
+            </dd>
           </dl>
         </section>
       </div>
@@ -209,6 +222,7 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
 
   const slots = rangeDays.find((item) => item.day === selectedDay)?.slots ?? [];
   const days = loadingRange ? Array.from({ length: 7 }, (_, i) => ({ day: addDaysIso(windowStart, i), slots: [] })) : rangeDays;
+  const lastDay = addDaysIso(todayIso, BOOKING_HORIZON_DAYS);
   const canGoPrev = windowStart > todayIso;
   const signedOut = viewer === null;
   const wrongRole = viewer != null && viewer.role !== "patient";
@@ -254,18 +268,19 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
                 <h2 id="schedule-heading" className="text-[clamp(1.75rem,3vw,2.5rem)] font-semibold tracking-[-0.04em] text-foreground">
                   Choose a time
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">Open times for the next 7 days.</p>
+                <p className="mt-1 text-sm text-muted-foreground">{windowStart === todayIso ? "Open times for the next 7 days." : `Open times from ${formatDayMonth(windowStart)} to ${formatDayMonth(addDaysIso(windowStart, 6))}.`}</p>
               </div>
               <label className="block w-full sm:w-48">
                 <span className="mb-1 block text-sm font-semibold text-foreground">Go to date</span>
                 <Input
                   type="date"
                   min={todayIso}
+                  max={lastDay}
                   value={selectedDay}
                   className="bg-card"
                   onChange={(event) => {
                     const picked = event.target.value;
-                    if (!picked || picked < todayIso) return;
+                    if (!picked || picked < todayIso || picked > lastDay) return;
                     setSelectedDay(picked);
                     setWindowStart(picked);
                   }}
@@ -292,13 +307,14 @@ export function DoctorBooking({ id, initialSlot }: { id: string; initialSlot?: s
                 </button>
                 <button
                   type="button"
+                  disabled={addDaysIso(windowStart, 7) > lastDay}
                   onClick={() => {
                     const next = addDaysIso(windowStart, 7);
                     setWindowStart(next);
                     setSelectedDay(next);
                   }}
                   aria-label="Next 7 days"
-                  className="grid size-11 cursor-pointer place-items-center rounded-full bg-card text-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
+                  className="grid size-11 cursor-pointer place-items-center rounded-full bg-card text-foreground transition-colors hover:bg-primary hover:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronRight size={18} aria-hidden="true" />
                 </button>

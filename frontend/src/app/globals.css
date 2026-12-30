@@ -373,3 +373,55 @@ textarea {
 .site-toaster [data-sonner-toast][data-type="warning"] [data-icon] {
   color: #ff9d92;
 }
+
+/* Buttons fill from the bottom on hover, the way a slot fills up. */
+.btn-fill::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  background: var(--fill, transparent);
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 460ms var(--ease-expo);
+}
+@media (hover: hover) {
+  .btn-fill:hover::before {
+    transform: none;
+  }
+}
+.btn-fill:focus-visible::before {
+  transform: none;
+}
+
+/* Care finder: the photograph for a new choice wipes in from below. */
+@media (prefers-reduced-motion: no-preference) {
+  .care-photo {
+    animation: care-photo 900ms var(--ease-expo) both;
+  }
+  .care-photo img {
+    animation: photo-drift 1600ms var(--ease-expo) both;
+  }
+  .now-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: inherit;
+    animation: now-pulse 2.4s var(--ease-out) infinite;
+  }
+}
+@keyframes care-photo {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes now-pulse {
+  to {
+    transform: scale(3);
+    opacity: 0;
+  }
+}

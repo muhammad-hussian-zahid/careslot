@@ -67,8 +67,8 @@ export function SiteFooter() {
             <div className="col-span-2 sm:col-span-1">
               <h2 className="text-sm font-semibold text-white">Clinic hours</h2>
               <ul className="mt-3 space-y-2 text-sm text-[#b7c9d7]">
-                <li>Mon – Fri</li>
-                <li className="tabular-nums">09:00 – 17:00 PKT</li>
+                <li>Mon – Sat, varies by doctor</li>
+                <li className="tabular-nums">08:00 – 20:00 PKT</li>
                 <li>Karachi, Pakistan</li>
               </ul>
             </div>
@@ -99,6 +99,14 @@ export function SiteFooter() {
               className="underline decoration-[#335166] underline-offset-4 hover:text-white"
             >
               Shixart1985 (CC BY 2.0)
+            </a>
+            ,{" "}
+            <a href="https://www.pexels.com/license/" target="_blank" rel="noreferrer" className="underline decoration-[#335166] underline-offset-4 hover:text-white">
+              Pexels
+            </a>{" "}
+            and{" "}
+            <a href="https://unsplash.com/license" target="_blank" rel="noreferrer" className="underline decoration-[#335166] underline-offset-4 hover:text-white">
+              Unsplash
             </a>
           </p>
         </div>

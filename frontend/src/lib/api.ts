@@ -1,4 +1,5 @@
-import type { ApiError, Appointment, AppointmentEvent, DaySlots, Doctor, Slot, Specialty, TimeOff, User } from "@/lib/types";
+import { clinicMidnight, clinicTodayIso } from "@/lib/format";
+import type { ApiError, Appointment, AppointmentEvent, DaySlots, Doctor, DoctorOpenings, Slot, Specialty, TimeOff, User } from "@/lib/types";
 
 /** An API failure with its HTTP status, so callers can react to 401/403 without parsing messages. */
 export class RequestError extends Error {
@@ -49,6 +50,29 @@ const json = (method: string, body?: unknown, extraHeaders?: Record<string, stri
   headers: extraHeaders,
 });
 
+const PAGE = 100;
+const MAX_PAGES = 5;
+
+/**
+ * Today's and later visits (soonest first) followed by the most recent earlier ones. Asking for the two
+ * halves separately keeps a busy clinic's nearest visits from falling off the end of one long list.
+ */
+async function visits(path: "/appointments" | "/appointments/admin/all"): Promise<Appointment[]> {
+  const today = clinicMidnight(clinicTodayIso()).toISOString();
+  const page = (params: Record<string, string>) => request<Appointment[]>(`${path}?${new URLSearchParams({ page_size: String(PAGE), ...params })}`);
+  const upcoming = async () => {
+    const all: Appointment[] = [];
+    for (let number = 1; number <= MAX_PAGES; number++) {
+      const batch = await page({ starts_from: today, order: "asc", page: String(number) });
+      all.push(...batch);
+      if (batch.length < PAGE) break;
+    }
+    return all;
+  };
+  const [ahead, earlier] = await Promise.all([upcoming(), page({ starts_before: today, order: "desc" })]);
+  return [...ahead, ...earlier];
+}
+
 export const api = {
   me: () => request<User>("/auth/me"),
   /** Current user or null; never fails with 401 when signed out. */
@@ -65,7 +89,13 @@ export const api = {
     if (startDay) params.set("start_day", startDay);
     return request<DaySlots[]>(`/doctors/${id}/availability-range?${params.toString()}`);
   },
-  appointments: (params = "") => request<Appointment[]>(`/appointments${params ? `?${params}` : ""}`),
+  openings: (ids: number[], days = 7) => {
+    const params = new URLSearchParams({ days: String(days) });
+    ids.forEach((id) => params.append("ids", String(id)));
+    return request<DoctorOpenings[]>(`/doctors/openings?${params}`);
+  },
+  myVisits: () => visits("/appointments"),
+  clinicVisits: () => visits("/appointments/admin/all"),
   appointmentEvents: (id: number) => request<AppointmentEvent[]>(`/appointments/${id}/events`),
   book: (doctor_id: number, starts_at: string, reason: string, idempotencyKey?: string) =>
     request<Appointment>("/appointments", json("POST", { doctor_id, starts_at, reason }, idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined)),
@@ -76,7 +106,7 @@ export const api = {
   updateAdminAppointment: (id: number, status: string) => request<Appointment>(`/appointments/admin/${id}`, json("PATCH", { status })),
   saveAvailability: (rules: { weekday: number; start_time: string; end_time: string }[]) => request<void>("/doctor/availability", json("PUT", rules)),
   availability: () => request<{ weekday: number; start_time: string; end_time: string }[]>("/doctor/availability"),
-  addTimeOff: (starts_at: string, ends_at: string, reason: string) => request<{ id: number }>("/doctor/time-off", json("POST", { starts_at, ends_at, reason })),
+  addTimeOff: (starts_at: string, ends_at: string, reason: string) => request<{ id: number; overlapping_visits: number }>("/doctor/time-off", json("POST", { starts_at, ends_at, reason })),
   timeOff: () => request<TimeOff[]>("/doctor/time-off"),
   deleteTimeOff: (id: number) => request<void>(`/doctor/time-off/${id}`, json("DELETE")),
   createSpecialty: (name: string, description: string) => request<Specialty>("/admin/specialties", json("POST", { name, description })),
@@ -85,5 +115,4 @@ export const api = {
   doctorAvailability: (id: number) => request<{ weekday: number; start_time: string; end_time: string }[]>(`/admin/doctors/${id}/availability`),
   updateDoctorAvailability: (id: number, rules: { weekday: number; start_time: string; end_time: string }[]) => request<void>(`/admin/doctors/${id}/availability`, json("PUT", rules)),
   deleteSpecialty: (id: number) => request<void>(`/admin/specialties/${id}`, json("DELETE")),
-  allAppointments: () => request<Appointment[]>("/appointments/admin/all"),
 };

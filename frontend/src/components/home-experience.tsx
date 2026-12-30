@@ -6,16 +6,17 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowUpRight, Search } from "lucide-react";
 import { api } from "@/lib/api";
+import { careNeeds } from "@/lib/care";
 import { formatLongDay, formatTime, formatWeekdayShort } from "@/lib/format";
 import type { Doctor, Specialty } from "@/lib/types";
+import { CareFinder } from "@/components/home/care-finder";
 import { OpeningsBoard } from "@/components/home/openings-board";
 import { Questions } from "@/components/home/questions";
 import { SlotOpens } from "@/components/home/slot-opens";
-import { SpecialtyIndex } from "@/components/home/specialty-index";
 import { VisitStory } from "@/components/home/visit-story";
 import { SlotWindow } from "@/components/slot-window";
 import { Button, ButtonArrow } from "@/components/ui/button";
-import { bookingHref, useNextOpening, useOpenings } from "@/components/use-openings";
+import { bookingHref, firstOpening, useNextOpening, useOpenings } from "@/components/use-openings";
 import { useScrollReveals } from "@/components/use-scroll-reveals";
 
 const HEADING = "text-[clamp(2.25rem,5.2vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.045em] text-foreground";
@@ -26,18 +27,18 @@ const STAFF = [
     body: "Weekly hours, time off and visit length live in one place. Patients only ever see what's left.",
     cta: "Doctor workspace",
     href: "/doctor",
-    src: "/images/clinic-notes-desk.jpg",
-    alt: "A doctor writing notes at a desk while a young patient waits",
-    position: "object-[70%_30%]",
+    src: "/images/clinic-doctor-laptop.jpg",
+    alt: "A smiling doctor with a stethoscope at his laptop",
+    position: "object-[60%_0%]",
   },
   {
     title: "Clinics run the directory",
     body: "Add doctors, group them by specialty, and follow every booking from request to visit.",
     cta: "Admin console",
     href: "/admin",
-    src: "/images/clinic-checkup.jpg",
-    alt: "A doctor playing with a child's stuffed toy during a check-up",
-    position: "object-[50%_32%]",
+    src: "/images/clinic-team.jpg",
+    alt: "A clinic team of five in scrubs and white coats",
+    position: "object-[45%_35%]",
   },
 ];
 
@@ -55,7 +56,7 @@ export function HomeExperience() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.specialties(), api.doctors("page=1&page_size=8")])
+    Promise.all([api.specialties(), api.doctors("page=1&page_size=100")])
       .then(([specialtyData, doctorData]) => {
         if (!active) return;
         setSpecialties(specialtyData);
@@ -73,6 +74,12 @@ export function HomeExperience() {
     () => Object.values(openings).reduce((sum, days) => sum + days.reduce((n, day) => n + day.slots.length, 0), 0),
     [openings],
   );
+
+  // The board stays readable with the eight doctors who are free soonest; the care finder knows them all.
+  const boardDoctors = useMemo(() => {
+    const first = (doctor: Doctor) => firstOpening(openings[doctor.id])?.slot.starts_at ?? "~";
+    return doctors.length <= 8 ? doctors : [...doctors].sort((a, b) => first(a).localeCompare(first(b))).slice(0, 8);
+  }, [doctors, openings]);
 
   function goSearch(event: FormEvent) {
     event.preventDefault();
@@ -118,6 +125,21 @@ export function HomeExperience() {
                 Search
               </Button>
             </form>
+            <nav aria-label="Common needs" className="-mx-5 mt-4 flex min-h-11 gap-2 overflow-x-auto px-5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
+              {careNeeds(specialties)
+                .slice(0, 5)
+                .map((item, i) => (
+                  <Link
+                    key={item.specialty.id}
+                    href={`/doctors?specialty=${item.specialty.id}`}
+                    data-load
+                    style={{ "--load-delay": `${i * 60}ms` } as React.CSSProperties}
+                    className="flex min-h-11 shrink-0 items-center rounded-full bg-[#0d4c7a] px-5 text-base font-semibold text-white transition-colors duration-300 hover:bg-[#4bbedd] hover:text-[#00111e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4bbedd]"
+                  >
+                    {item.short}
+                  </Link>
+                ))}
+            </nav>
           </div>
 
           <SlotWindow
@@ -161,7 +183,7 @@ export function HomeExperience() {
             <Button onClick={() => window.location.reload()}>Try again</Button>
           </div>
         ) : (
-          <OpeningsBoard doctors={doctors} openings={openings} loading={boardLoading} />
+          <OpeningsBoard doctors={boardDoctors} openings={openings} loading={boardLoading} />
         )}
       </section>
 
@@ -179,9 +201,9 @@ export function HomeExperience() {
       {(specialties.length > 0 || !failed) && (
         <section id="specialties" className="mx-auto min-h-[60svh] max-w-7xl px-5 py-24 sm:px-8 lg:py-36" aria-labelledby="specialties-heading">
           <h2 id="specialties-heading" data-reveal className={HEADING}>
-            Who do you need to see?
+            What do you need help with?
           </h2>
-          <SpecialtyIndex specialties={specialties} doctors={doctors} openings={openings} />
+          <CareFinder specialties={specialties} doctors={doctors} openings={openings} />
         </section>
       )}
 
@@ -227,7 +249,7 @@ export function HomeExperience() {
             {next ? `${formatLongDay(next.day).split(",")[0]} at ${formatTime(next.slot.starts_at).replace(/\s/, "\u00a0")} is open` : "A slot is waiting for you"}
           </h2>
           <div data-reveal style={{ "--reveal-delay": "120ms" } as React.CSSProperties} className="mt-10 flex flex-wrap items-center gap-3">
-            <Button asChild size="lg" variant="light" className="h-14 px-7 text-base hover:bg-[#4bbedd] hover:text-[#00111e]">
+            <Button asChild size="lg" variant="light" className="h-14 px-7 text-base">
               <Link href={next ? bookingHref(next.doctor.id, next.slot.starts_at) : "/doctors"}>
                 {next ? `Book ${next.doctor.full_name}` : "Find a doctor"}
                 <ButtonArrow tone="dark" />

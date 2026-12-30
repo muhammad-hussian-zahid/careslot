@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { CalendarClock, Plus, Save, Trash2, UserRoundPlus, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CalendarClock, Plus, Save, Search, Trash2, UserRoundPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
-import { formatDateTime, statusLabel } from "@/lib/format";
+import { clinicDayOf, clinicTodayIso, formatDateTime, statusLabel } from "@/lib/format";
 import type { Appointment, AppointmentStatus, Doctor, Specialty } from "@/lib/types";
 import { StatusBadge } from "@/components/ui/badge";
 import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Select } from "@/components/ui/select";
+import { isUpcoming, nextStatuses } from "@/lib/visits";
+import { BoardKey, ClinicBoard } from "@/components/clinic-board";
 import { useConfirm } from "@/components/confirm-dialog";
+import { VisitActions } from "@/components/day-agenda";
+import { countByDay, DayStrip } from "@/components/day-strip";
 import {
   defaultWeeklyHours,
   hoursFromRules,
@@ -22,14 +26,9 @@ import {
 } from "@/components/weekly-hours-editor";
 import { EmptyState, RoleGate, SectionHeading, Skeleton, StatStrip, WorkspaceShell } from "@/components/workspace";
 
-const NEXT_STATUSES: Record<AppointmentStatus, AppointmentStatus[]> = {
-  pending: ["confirmed", "cancelled"],
-  confirmed: ["completed", "no_show", "cancelled"],
-  completed: [],
-  cancelled: [],
-  no_show: [],
-};
 const FINAL: AppointmentStatus[] = ["completed", "cancelled", "no_show"];
+
+const LIST_STEP = 20;
 
 type AppointmentView = "upcoming" | "all" | "past";
 
@@ -44,6 +43,10 @@ function AdminWorkspace() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<AppointmentView>("upcoming");
+  const [day, setDay] = useState(() => clinicTodayIso());
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(LIST_STEP);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   const [newHours, setNewHours] = useState<WeeklyHour[]>(() => defaultWeeklyHours(true));
@@ -60,7 +63,7 @@ function AdminWorkspace() {
       const [specialtyData, doctorData, appointmentData] = await Promise.all([
         api.specialties(),
         api.doctors("page=1&page_size=100"),
-        api.allAppointments(),
+        api.clinicVisits(),
       ]);
       setSpecialties(specialtyData);
       setDoctors(doctorData);
@@ -224,12 +227,18 @@ function AdminWorkspace() {
     }
   }
 
-  const now = Date.now();
   const isActive = (a: Appointment) => a.status === "pending" || a.status === "confirmed";
-  const upcomingCount = appointments.filter((a) => isActive(a) && new Date(a.starts_at).getTime() >= now).length;
-  const visibleAppointments = appointments.filter((a) =>
-    view === "all" ? true : view === "upcoming" ? isActive(a) : !isActive(a),
+  const upcomingCount = appointments.filter((a) => isUpcoming(a)).length;
+  const needle = query.trim().toLowerCase();
+  const visibleAppointments = appointments.filter(
+    (a) =>
+      (view === "all" || (view === "upcoming") === isActive(a)) &&
+      (!needle || `${a.patient_name ?? ""} ${a.doctor_name ?? ""}`.toLowerCase().includes(needle)),
   );
+  const standing = useMemo(() => appointments.filter((a) => a.status !== "cancelled"), [appointments]);
+  const counts = useMemo(() => countByDay(standing.map((a) => clinicDayOf(a.starts_at))), [standing]);
+  const dayVisits = useMemo(() => standing.filter((a) => clinicDayOf(a.starts_at) === day), [standing, day]);
+  const selected = dayVisits.find((a) => a.id === selectedId);
 
   return (
     <WorkspaceShell
@@ -237,7 +246,8 @@ function AdminWorkspace() {
       title="Clinic operations"
       description="Review every booking, onboard doctors with their weekly hours, and keep the specialty directory current."
       nav={[
-        { id: "appointments", label: "Appointments", badge: appointments.filter((a) => a.status === "pending").length },
+        { id: "today", label: "Clinic day" },
+        { id: "appointments", label: "Appointments", badge: appointments.filter((a) => a.status === "pending" && isUpcoming(a)).length },
         { id: "doctors", label: "Doctors" },
         { id: "specialties", label: "Specialties" },
       ]}
@@ -251,6 +261,42 @@ function AdminWorkspace() {
         ]}
       />
 
+      <section id="today" aria-labelledby="today-title">
+        <SectionHeading id="today-title" title="Clinic day" description="Every doctor on one clock. Choose a visit to see it and act on it." action={<BoardKey />} />
+        {loading ? (
+          <Skeleton className="h-96" />
+        ) : (
+          <>
+            <DayStrip
+              day={day}
+              counts={counts}
+              onChange={(next) => {
+                setDay(next);
+                setSelectedId(null);
+              }}
+            />
+            <div className="mt-6" key={day}>
+              <ClinicBoard doctors={doctors} visits={dayVisits} isToday={day === clinicTodayIso()} selectedId={selectedId} onSelect={setSelectedId} />
+            </div>
+            {selected && (
+              <div key={selected.id} className="ticket-in mt-4 flex flex-col justify-between gap-4 rounded-2xl bg-[#dce9f4] p-5 sm:flex-row sm:items-center sm:px-7" aria-live="polite">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h3 className="text-xl font-semibold tracking-tight text-foreground">{selected.patient_name ?? "Patient"}</h3>
+                    <StatusBadge status={selected.status} />
+                  </div>
+                  <p className="mt-1 text-base text-foreground">
+                    {formatDateTime(selected.starts_at)} with {selected.doctor_name}
+                  </p>
+                  {selected.reason && <p className="mt-1 text-base text-foreground">{selected.reason}</p>}
+                </div>
+                <VisitActions visit={selected} busy={updatingId === selected.id} onChange={(visit, status) => void changeStatus(visit, status)} />
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
       <section id="appointments" aria-labelledby="appointments-title">
         <SectionHeading
           id="appointments-title"
@@ -261,17 +307,36 @@ function AdminWorkspace() {
               label="Show appointments"
               options={[["upcoming", "Active"], ["past", "Closed"], ["all", "All"]] as const}
               value={view}
-              onChange={setView}
+              onChange={(next) => {
+                setView(next);
+                setLimit(LIST_STEP);
+              }}
             />
           }
         />
 
+        <label className="mb-3 flex max-w-md items-center gap-2 rounded-full bg-surface pl-4 focus-within:ring-2 focus-within:ring-primary">
+          <Search size={17} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setLimit(LIST_STEP);
+            }}
+            aria-label="Find an appointment by patient or doctor"
+            placeholder="Patient or doctor"
+            className="h-12 min-w-0 flex-1 bg-transparent pr-4 text-base text-foreground placeholder:text-muted-foreground focus:outline-none"
+          />
+        </label>
+
         {loading ? (
           <Skeleton className="h-64" />
         ) : visibleAppointments.length ? (
+          <>
           <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl bg-surface">
-            {visibleAppointments.map((appointment) => {
-              const options = NEXT_STATUSES[appointment.status] ?? [];
+            {visibleAppointments.slice(0, limit).map((appointment) => {
+              const options = nextStatuses(appointment);
               const updating = updatingId === appointment.id;
               return (
                 <li key={appointment.id} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -284,7 +349,7 @@ function AdminWorkspace() {
                     </div>
                     <p className="mt-1 text-sm text-foreground">
                       with {appointment.doctor_name ?? `Doctor #${appointment.doctor_id}`}
-                      <span className="text-muted-foreground"> · #{appointment.id}</span>
+                      <span className="text-muted-foreground">, booking #{appointment.id}</span>
                     </p>
                     <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">{formatDateTime(appointment.starts_at)}</p>
                   </div>
@@ -314,6 +379,14 @@ function AdminWorkspace() {
               );
             })}
           </ul>
+          {visibleAppointments.length > limit && (
+            <Button variant="secondary" className="mt-3" onClick={() => setLimit(limit + LIST_STEP)}>
+              Show {Math.min(LIST_STEP, visibleAppointments.length - limit)} more
+            </Button>
+          )}
+          </>
+        ) : needle ? (
+          <EmptyState title={`Nothing matches "${query.trim()}"`} body="Check the spelling, or switch to All to search closed appointments too." />
         ) : (
           <EmptyState
             title={view === "upcoming" ? "No active appointments" : view === "past" ? "No closed appointments yet" : "No appointments yet"}
@@ -390,7 +463,7 @@ function AdminWorkspace() {
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-foreground">{doctor.full_name}</p>
                       <p className="text-sm tabular-nums text-muted-foreground">
-                        {doctor.specialty_name} · {doctor.consultation_minutes} min
+                        {doctor.specialty_name}, {doctor.consultation_minutes} min
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">

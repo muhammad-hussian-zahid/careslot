@@ -107,7 +107,7 @@ export function VisitStory() {
                 <div
                   key={step}
                   className={cn(
-                    "story-block flex h-full items-center justify-center gap-1 lg:flex-col lg:gap-0.5 rounded-md text-center text-[11px] font-bold leading-tight transition-colors duration-500 sm:rounded-xl sm:text-sm",
+                    "story-block flex h-full items-center justify-center gap-1 lg:flex-col lg:gap-0.5 rounded-md text-center text-[13px] font-bold leading-tight transition-colors duration-500 sm:rounded-xl sm:text-sm",
                     step === 0 ? "bg-[#4bbedd] text-[#00111e]" : "bg-primary text-white",
                   )}
                 >

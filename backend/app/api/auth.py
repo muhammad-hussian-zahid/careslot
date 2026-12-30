@@ -34,6 +34,8 @@ def client_ip(request: Request) -> str:
 
 
 limiter = Limiter(key_func=client_ip)
+# Checked when no account matches, so response time does not reveal which emails are registered.
+DUMMY_PASSWORD_HASH = hash_password("no-such-account")
 
 
 def make_token_pair(user: User) -> TokenPair:
@@ -83,7 +85,8 @@ def register(request: Request, payload: UserCreate, db: Session = Depends(get_db
 @limiter.limit("10/minute")
 def login(request: Request, payload: LoginInput, db: Session = Depends(get_db)) -> TokenPair:
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
-    if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+    password_ok = verify_password(payload.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
+    if user is None or not user.is_active or not password_ok:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     now = datetime.now(UTC)
     _prune_stale_refresh_tokens(db, user.id, now)

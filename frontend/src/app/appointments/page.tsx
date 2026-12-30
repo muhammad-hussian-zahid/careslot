@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { CalendarDays, Clock3, History, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ArrowRight, CalendarDays, CalendarPlus, History, Plus, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import {
-  CLINIC_TZ,
+  addDaysIso,
+  BOOKING_HORIZON_DAYS,
+  clinicDayOf,
   clinicTodayIso,
   formatDate,
   formatDateTime,
@@ -20,6 +22,8 @@ import {
   statusLabel,
 } from "@/lib/format";
 import type { Appointment, AppointmentEvent, DaySlots } from "@/lib/types";
+import { addToCalendar } from "@/lib/calendar";
+import { hasStarted, isActive, isUpcoming } from "@/lib/visits";
 import { Button, ButtonArrow } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/badge";
 import { Segmented } from "@/components/ui/segmented";
@@ -28,8 +32,12 @@ import { useConfirm } from "@/components/confirm-dialog";
 import { RoleGate, Skeleton } from "@/components/workspace";
 
 type Filter = "active" | "past" | "all";
-const isActive = (a: Appointment) => a.status === "pending" || a.status === "confirmed";
-const longDate = (iso: string) => formatLongDay(new Intl.DateTimeFormat("en-CA", { timeZone: CLINIC_TZ }).format(new Date(iso)));
+const longDate = (iso: string) => formatLongDay(clinicDayOf(iso));
+/** "today", "tomorrow" or "in 5 days", counted in clinic days. */
+function daysAway(iso: string) {
+  const days = Math.round((Date.parse(clinicDayOf(iso)) - Date.parse(clinicTodayIso())) / 86_400_000);
+  return days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+}
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 
 export default function AppointmentsPage() {
@@ -49,11 +57,16 @@ function PatientAppointments() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [newSlot, setNewSlot] = useState("");
+  const rangeRequest = useRef(0);
   const rescheduleIntent = useRef<{ signature: string; key: string } | null>(null);
 
   async function load() {
     try {
-      setAppointments(await api.appointments("page=1&page_size=100"));
+      setAppointments(await api.myVisits());
+      // A change adds to the history, so read it again next time it is opened.
+      setEventsMap({});
+      setHistoryOpenId(null);
       setError("");
     } catch (reason) {
       setError(errorMessage(reason, "Unable to load your appointments."));
@@ -89,13 +102,17 @@ function PatientAppointments() {
   }
 
   async function loadRange(appointment: Appointment, startDay: string) {
+    const current = ++rangeRequest.current;
     setRescheduleDays(null);
+    setNewSlot("");
     try {
       const range = await api.availabilityRange(String(appointment.doctor_id), 7, startDay);
+      if (current !== rangeRequest.current) return;
       setRescheduleDays(range);
       const pick = range.find((day) => day.day === startDay && day.slots.length) ?? range.find((day) => day.slots.length) ?? range[0];
       if (pick) setRescheduleDay(pick.day);
     } catch (reason) {
+      if (current !== rangeRequest.current) return;
       toast.error(errorMessage(reason, "Unable to load open times."));
       setRescheduleDays([]);
     }
@@ -124,6 +141,8 @@ function PatientAppointments() {
       await load();
     } catch (reason) {
       toast.error(errorMessage(reason, "Unable to reschedule."));
+      // The time was probably just taken, so show what is still open.
+      void loadRange(appointment, rescheduleDay);
     } finally {
       setBusyId(null);
     }
@@ -147,9 +166,10 @@ function PatientAppointments() {
   }
 
   const nextVisit = appointments
-    .filter((a) => isActive(a) && new Date(a.starts_at).getTime() > Date.now())
+    .filter((a) => isUpcoming(a) && !hasStarted(a))
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
-  const visible = appointments.filter((a) => (filter === "active" ? isActive(a) : filter === "past" ? !isActive(a) : true));
+  // The API helper returns coming visits soonest first, then earlier ones most recent first.
+  const visible = appointments.filter((a) => (filter === "all" ? true : (filter === "active") === isUpcoming(a)));
 
   return (
     <div className="min-h-[80svh] bg-background pb-20 pt-6 sm:pt-10">
@@ -173,7 +193,7 @@ function PatientAppointments() {
           nextVisit && (
             <section aria-labelledby="next-visit" className="ticket-in mt-10 grid gap-8 rounded-3xl bg-primary p-6 text-white sm:p-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] md:items-end">
               <div>
-                <h2 id="next-visit" className="text-lg font-semibold text-[#4bbedd]">Your next visit</h2>
+                <h2 id="next-visit" className="text-lg font-semibold text-[#4bbedd]">Your next visit is {daysAway(nextVisit.starts_at)}</h2>
                 <p className="mt-6 text-[clamp(3.25rem,8.5vw,6.5rem)] font-semibold tabular-nums leading-[0.9] tracking-[-0.06em]">{formatTime(nextVisit.starts_at)}</p>
                 <p className="mt-4 text-xl font-medium tracking-tight sm:text-2xl">{longDate(nextVisit.starts_at)}</p>
               </div>
@@ -183,6 +203,11 @@ function PatientAppointments() {
                   {nextVisit.status === "pending" ? "Held for you, waiting for the clinic to confirm" : "Confirmed by the clinic"}
                 </p>
                 {nextVisit.reason && <p className="mt-4 text-base">{nextVisit.reason}</p>}
+                <p className="mt-4 text-base text-[#cfe1ef]">Bring any recent reports and the medicines you take now.</p>
+                <Button variant="light" className="mt-5" onClick={() => addToCalendar(nextVisit, nextVisit.doctor_name ?? "your doctor")}>
+                  <CalendarPlus size={16} aria-hidden="true" />
+                  Add to calendar
+                </Button>
               </div>
             </section>
           )
@@ -210,7 +235,8 @@ function PatientAppointments() {
             </>
           ) : visible.length ? (
             visible.map((appointment) => {
-              const active = isActive(appointment);
+              const active = isUpcoming(appointment);
+              const unclosed = isActive(appointment) && !active;
               const changeable = active && new Date(appointment.starts_at).getTime() - Date.now() > TWO_HOURS;
               const busy = busyId === appointment.id;
               const rescheduling = rescheduleId === appointment.id;
@@ -273,8 +299,11 @@ function PatientAppointments() {
                     </div>
                   </div>
                   {active && !changeable && (
-                    <p className="mt-3 text-sm text-muted-foreground">This visit starts within 2 hours, so it can no longer be changed online.</p>
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      {hasStarted(appointment) ? "This visit is happening now." : "This visit starts within 2 hours, so it can no longer be changed online."}
+                    </p>
                   )}
+                  {unclosed && <p className="mt-3 text-sm text-muted-foreground">This time has passed. The clinic hasn&apos;t closed the visit yet.</p>}
 
                   <div className="collapse-grid" data-open={rescheduling}>
                     <div>
@@ -287,6 +316,7 @@ function PatientAppointments() {
                               <Input
                                 type="date"
                                 min={todayIso}
+                                max={addDaysIso(todayIso, BOOKING_HORIZON_DAYS)}
                                 value={rescheduleDay}
                                 onChange={(event) => {
                                   const picked = event.target.value;
@@ -308,7 +338,10 @@ function PatientAppointments() {
                                       key={day.day}
                                       type="button"
                                       aria-pressed={picked}
-                                      onClick={() => setRescheduleDay(day.day)}
+                                      onClick={() => {
+                                        setRescheduleDay(day.day);
+                                        setNewSlot("");
+                                      }}
                                       className={`min-w-[4.5rem] flex-1 cursor-pointer rounded-2xl px-2 py-2.5 text-center text-xs transition-colors duration-200 ${
                                         picked ? "bg-primary text-primary-foreground" : day.slots.length ? "bg-surface text-foreground hover:bg-secondary" : "bg-surface text-muted-foreground"
                                       }`}
@@ -324,22 +357,46 @@ function PatientAppointments() {
                               <div className="mt-4 grid grid-cols-2 gap-2 min-[480px]:grid-cols-3 sm:grid-cols-5">
                                 {daySlots.length ? (
                                   daySlots.map((slot) => (
-                                    <Button
+                                    <button
                                       key={slot.starts_at}
-                                      size="sm"
-                                      variant="secondary"
+                                      type="button"
+                                      aria-pressed={newSlot === slot.starts_at}
                                       disabled={busy}
-                                      onClick={() => void reschedule(appointment, slot.starts_at)}
-                                      className="h-11 tabular-nums"
+                                      onClick={() => setNewSlot(newSlot === slot.starts_at ? "" : slot.starts_at)}
+                                      className={`board-slot min-h-12 cursor-pointer rounded-xl text-[15px] font-semibold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-50 ${
+                                        newSlot === slot.starts_at ? "bg-primary text-white" : "bg-[#cfe1ef] text-primary hover:bg-[#b6d0e4]"
+                                      }`}
                                     >
-                                      <Clock3 size={14} aria-hidden="true" />
                                       {formatTime(slot.starts_at)}
-                                    </Button>
+                                    </button>
                                   ))
                                 ) : (
                                   <p className="col-span-full py-2 text-sm text-muted-foreground">No open times this day. Choose another day.</p>
                                 )}
                               </div>
+                              {newSlot && (
+                                <div className="ticket-in mt-5 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.3fr)] sm:items-center sm:gap-3" aria-live="polite">
+                                  <div className="rounded-2xl bg-surface p-4 sm:p-5">
+                                    <p className="text-sm text-muted-foreground">Now</p>
+                                    <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-muted-foreground line-through">{formatTime(appointment.starts_at)}</p>
+                                    <p className="mt-1 text-sm text-muted-foreground">{longDate(appointment.starts_at)}</p>
+                                  </div>
+                                  <span aria-hidden="true" className="mx-auto text-primary">
+                                    <ArrowRight size={22} className="hidden sm:block" />
+                                    <ArrowDown size={22} className="sm:hidden" />
+                                  </span>
+                                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#4bbedd] p-4 text-[#00111e] sm:p-5">
+                                    <div>
+                                      <p className="text-sm">New time</p>
+                                      <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{formatTime(newSlot)}</p>
+                                      <p className="mt-1 text-sm">{longDate(newSlot)}</p>
+                                    </div>
+                                    <Button disabled={busy} onClick={() => void reschedule(appointment, newSlot)}>
+                                      {busy ? "Moving…" : "Move visit"}
+                                    </Button>
+                                  </div>
+                                </div>
+                              )}
                             </>
                           )}
                         </div>
@@ -358,7 +415,9 @@ function PatientAppointments() {
                                 {events.map((event) => (
                                   <li key={event.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-sm">
                                     <span className="text-foreground">
-                                      {event.from_status
+                                      {event.event_type === "rescheduled"
+                                        ? "Moved to a new time"
+                                        : event.from_status
                                         ? `${statusLabel(event.from_status)} to ${statusLabel(event.to_status).toLowerCase()}`
                                         : `Requested as ${statusLabel(event.to_status).toLowerCase()}`}
                                       <span className="text-muted-foreground"> by {event.actor_role}</span>

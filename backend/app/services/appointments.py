@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Appointment, AppointmentEvent, DoctorProfile, User
-from app.services.slots import ACTIVE_STATUSES, CLINIC_TIMEZONE, available_slots
+from app.services.slots import ACTIVE_STATUSES, BOOKING_HORIZON_DAYS, CLINIC_TIMEZONE, as_utc, available_slots
 
 VALID_TRANSITIONS: dict[str, set[str]] = {
     "pending": {"confirmed", "cancelled"},
@@ -66,6 +66,8 @@ def book_appointment(
     if starts_at.tzinfo is None:
         raise HTTPException(422, "starts_at must include a timezone")
     doctor = get_active_doctor(db, doctor_id)
+    if starts_at > datetime.now(UTC) + timedelta(days=BOOKING_HORIZON_DAYS):
+        raise HTTPException(422, f"Choose a time within the next {BOOKING_HORIZON_DAYS} days")
     starts_at = starts_at.astimezone(UTC)
     clinic_date = starts_at.astimezone(CLINIC_TIMEZONE).date()
     candidate = next((slot for slot in available_slots(db, doctor, clinic_date) if slot[0] == starts_at), None)
@@ -114,6 +116,8 @@ def transition_appointment_status(
     note: str = "",
 ) -> Appointment:
     """Validate and apply an appointment status transition with audit logging."""
+    # Lock and re-read the row so a patient cancelling while a doctor confirms cannot overwrite each other.
+    db.refresh(appointment, attribute_names=["status"], with_for_update=True)
     current_status = appointment.status
     allowed = VALID_TRANSITIONS.get(current_status, set())
     if new_status not in allowed:
@@ -121,6 +125,8 @@ def transition_appointment_status(
             status.HTTP_409_CONFLICT,
             f"Cannot change appointment from '{current_status}' to '{new_status}'",
         )
+    if new_status in {"completed", "no_show"} and as_utc(appointment.starts_at) > datetime.now(UTC):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This visit hasn't started yet")
     appointment.status = new_status
     record_appointment_event(db, appointment, actor, event_type, current_status, new_status, note=note)
     db.commit()

@@ -147,6 +147,11 @@ def test_appointment_state_machine_and_audit_events(client, db_session, seeded):
     assert confirmed.status_code == 200
     assert confirmed.json()["status"] == "confirmed"
 
+    # The visit has to start before it can be completed.
+    visit = db_session.get(Appointment, appt_id)
+    visit.starts_at = datetime.now(UTC) - timedelta(minutes=40)
+    visit.ends_at = datetime.now(UTC) - timedelta(minutes=10)
+    db_session.commit()
     completed = client.patch(
         f"/api/v1/doctor/appointments/{appt_id}?new_status=completed",
         headers={"Authorization": f"Bearer {doctor_token}"},

@@ -16,6 +16,18 @@ const formatters = {
 /** A clinic calendar day (YYYY-MM-DD) as a Date at local noon, safe to format in the clinic zone. */
 export const clinicNoon = (isoDay: string) => new Date(`${isoDay}T12:00:00+05:00`);
 
+/** The first instant of a clinic calendar day. */
+export const clinicMidnight = (isoDay: string) => new Date(`${isoDay}T00:00:00+05:00`);
+/** The clinic calendar day (YYYY-MM-DD) an instant falls on. */
+export const clinicDayOf = (value: string | Date) => formatters.isoDay.format(new Date(value));
+/** Hours since clinic midnight, e.g. 9.5 for 09:30. */
+export const clinicHourOf = (value: string | Date) => {
+  const shifted = new Date(new Date(value).getTime() + 5 * 3_600_000);
+  return shifted.getUTCHours() + shifted.getUTCMinutes() / 60;
+};
+/** The API accepts bookings up to this many days ahead. */
+export const BOOKING_HORIZON_DAYS = 365;
+
 export const formatTime = (value: string | Date) => formatters.time.format(new Date(value));
 export const formatDateTime = (value: string | Date) => formatters.dateTime.format(new Date(value));
 export const formatDate = (value: string | Date) => formatters.date.format(new Date(value));

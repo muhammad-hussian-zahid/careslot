@@ -1,16 +1,23 @@
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.models import DoctorProfile, Specialty, User
-from app.schemas import DaySlotsOut, DoctorOut, SlotOut, SpecialtyOut
+from app.schemas import DaySlotsOut, DoctorOpeningsOut, DoctorOut, SlotOut, SpecialtyOut
 from app.services.appointments import get_active_doctor
-from app.services.slots import CLINIC_TIMEZONE, available_slots, available_slots_range
+from app.services.slots import available_slots, available_slots_bulk, available_slots_range, clinic_today, require_bookable_day
 
 router = APIRouter(tags=["doctors"])
+
+
+def _days_output(slots_by_day: dict[date, list[tuple[datetime, datetime]]]) -> list[DaySlotsOut]:
+    return [
+        DaySlotsOut(day=day, slots=[SlotOut(starts_at=start, ends_at=end) for start, end in slots_by_day[day]])
+        for day in sorted(slots_by_day)
+    ]
 
 
 def doctor_output(profile: DoctorProfile) -> DoctorOut:
@@ -34,7 +41,7 @@ def specialties(db: Session = Depends(get_db)) -> list[Specialty]:
 def doctors(
     specialty_id: int | None = None,
     search: str | None = Query(default=None, max_length=100),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=10_000),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> list[DoctorOut]:
@@ -52,12 +59,28 @@ def doctors(
         if normalized_search:
             query = query.where(
                 or_(
-                    func.lower(User.full_name).contains(normalized_search),
-                    func.lower(Specialty.name).contains(normalized_search),
+                    func.lower(User.full_name).contains(normalized_search, autoescape=True),
+                    func.lower(Specialty.name).contains(normalized_search, autoescape=True),
                 )
             )
-    rows = db.scalars(query.order_by(User.full_name).offset((page - 1) * page_size).limit(page_size)).all()
+    rows = db.scalars(query.order_by(User.full_name, DoctorProfile.id).offset((page - 1) * page_size).limit(page_size)).all()
     return [doctor_output(profile) for profile in rows]
+
+
+@router.get("/doctors/openings", response_model=list[DoctorOpeningsOut])
+def doctor_openings(
+    ids: list[int] = Query(min_length=1, max_length=100),
+    days: int = Query(default=7, ge=1, le=14),
+    db: Session = Depends(get_db),
+) -> list[DoctorOpeningsOut]:
+    """Open slots from today for several doctors at once; unknown and inactive doctors are left out."""
+    profiles = db.scalars(
+        select(DoctorProfile).join(DoctorProfile.user).where(DoctorProfile.id.in_(ids), User.is_active.is_(True)).order_by(DoctorProfile.id)
+    ).all()
+    if not profiles:
+        return []
+    openings = available_slots_bulk(db, profiles, clinic_today(), days)
+    return [DoctorOpeningsOut(doctor_id=profile.id, days=_days_output(openings[profile.id])) for profile in profiles]
 
 
 @router.get("/doctors/{doctor_id}", response_model=DoctorOut)
@@ -67,8 +90,7 @@ def doctor_detail(doctor_id: int, db: Session = Depends(get_db)) -> DoctorOut:
 
 @router.get("/doctors/{doctor_id}/slots", response_model=list[SlotOut])
 def doctor_slots(doctor_id: int, day: date, db: Session = Depends(get_db)) -> list[SlotOut]:
-    if day < datetime.now(UTC).astimezone(CLINIC_TIMEZONE).date():
-        raise HTTPException(422, "Date must not be in the past")
+    require_bookable_day(day)
     profile = get_active_doctor(db, doctor_id)
     return [SlotOut(starts_at=start, ends_at=end) for start, end in available_slots(db, profile, day)]
 
@@ -81,16 +103,7 @@ def doctor_availability_range(
     db: Session = Depends(get_db),
 ) -> list[DaySlotsOut]:
     """Return open slots for an active doctor across a multi-day window (clinic timezone)."""
-    clinic_today = datetime.now(UTC).astimezone(CLINIC_TIMEZONE).date()
-    effective_start = start_day or clinic_today
-    if effective_start < clinic_today:
-        raise HTTPException(422, "Date must not be in the past")
+    effective_start = start_day or clinic_today()
+    require_bookable_day(effective_start)
     profile = get_active_doctor(db, doctor_id)
-    slots_by_day = available_slots_range(db, profile, effective_start, days)
-    return [
-        DaySlotsOut(
-            day=day,
-            slots=[SlotOut(starts_at=start, ends_at=end) for start, end in slots_by_day[day]],
-        )
-        for day in sorted(slots_by_day)
-    ]
+    return _days_output(available_slots_range(db, profile, effective_start, days))

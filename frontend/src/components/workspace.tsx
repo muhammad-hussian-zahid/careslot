@@ -163,14 +163,14 @@ export function WorkspaceShell({
 
 export function StatStrip({ items, loading }: { items: { label: string; value: number; tone?: "primary" }[]; loading: boolean }) {
   return (
-    <section aria-label="Summary" className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
+    <section aria-label="Summary" className="grid grid-cols-3 gap-1.5 sm:gap-3">
       {items.map((item) => (
-        <div key={item.label} className="rounded-2xl bg-surface px-5 py-4">
+        <div key={item.label} className="flex flex-col justify-between rounded-2xl bg-surface px-3.5 py-3.5 sm:px-5 sm:py-4">
           <p className="text-sm font-medium text-muted-foreground">{item.label}</p>
           {loading ? (
             <span aria-hidden="true" className="mt-2 block h-9 w-12 animate-pulse rounded-lg bg-secondary" />
           ) : (
-            <p className={cn("mt-1 text-4xl font-semibold tabular-nums tracking-[-0.04em]", item.tone === "primary" ? "text-primary" : "text-foreground")}>
+            <p className={cn("mt-1 text-3xl font-semibold sm:text-4xl tabular-nums tracking-[-0.04em]", item.tone === "primary" ? "text-primary" : "text-foreground")}>
               {item.value}
             </p>
           )}

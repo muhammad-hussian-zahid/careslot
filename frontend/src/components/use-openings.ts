@@ -14,19 +14,17 @@ export function useOpenings(doctors: Doctor[], days = 7) {
   const key = doctors.map((d) => d.id).join(",");
 
   useEffect(() => {
-    if (!key) return;
+    if (!key) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
-    const ids = key.split(",");
-    Promise.allSettled(ids.map((id) => api.availabilityRange(id, days))).then((results) => {
-      if (!active) return;
-      const next: Openings = {};
-      results.forEach((result, i) => {
-        if (result.status === "fulfilled") next[Number(ids[i])] = result.value;
-      });
-      setOpenings(next);
-      setLoading(false);
-    });
+    api
+      .openings(key.split(",").map(Number), days)
+      .then((rows) => active && setOpenings(Object.fromEntries(rows.map((row) => [row.doctor_id, row.days]))))
+      .catch(() => active && setOpenings({}))
+      .finally(() => active && setLoading(false));
     return () => {
       active = false;
     };

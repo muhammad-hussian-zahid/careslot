@@ -1,17 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, Plus, Save, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Plus, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
+import { clinicDayOf, clinicTodayIso, formatDateTime, formatMediumDay, formatTime } from "@/lib/format";
 import type { Appointment, AppointmentStatus, TimeOff, User } from "@/lib/types";
-import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
-import { StatusBadge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/select";
+import { hasStarted, isUpcoming } from "@/lib/visits";
 import { useConfirm } from "@/components/confirm-dialog";
+import { DayAgenda, VisitActions } from "@/components/day-agenda";
+import { countByDay, DayStrip } from "@/components/day-strip";
 import {
   defaultWeeklyHours,
   hoursFromRules,
@@ -22,8 +23,6 @@ import {
 } from "@/components/weekly-hours-editor";
 import { EmptyState, RoleGate, SectionHeading, Skeleton, StatStrip, WorkspaceShell } from "@/components/workspace";
 
-type Filter = "all" | "pending" | "confirmed" | "completed";
-
 export default function DoctorPage() {
   return <RoleGate role="doctor">{(user) => <DoctorWorkspace user={user} />}</RoleGate>;
 }
@@ -33,7 +32,7 @@ function DoctorWorkspace({ user }: { user: User }) {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [timeOff, setTimeOff] = useState<TimeOff[]>([]);
   const [hours, setHours] = useState<WeeklyHour[]>(() => defaultWeeklyHours(true));
-  const [filter, setFilter] = useState<Filter>("all");
+  const [day, setDay] = useState(() => clinicTodayIso());
   const [loading, setLoading] = useState(true);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
@@ -43,12 +42,12 @@ function DoctorWorkspace({ user }: { user: User }) {
   const [addingTimeOff, setAddingTimeOff] = useState(false);
 
   async function loadAppointments() {
-    setAppointments(await api.appointments("page=1&page_size=100"));
+    setAppointments(await api.myVisits());
   }
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.appointments("page=1&page_size=100"), api.availability(), api.timeOff()])
+    Promise.all([api.myVisits(), api.availability(), api.timeOff()])
       .then(([appointmentData, rules, timeOffData]) => {
         if (!active) return;
         setAppointments(appointmentData);
@@ -87,8 +86,11 @@ function DoctorWorkspace({ user }: { user: User }) {
     }
     setAddingTimeOff(true);
     try {
-      await api.addTimeOff(`${timeOffStart}:00+05:00`, `${timeOffEnd}:00+05:00`, timeOffReason.trim());
-      toast.success("Time off added. Those hours are hidden from patients.");
+      const added = await api.addTimeOff(`${timeOffStart}:00+05:00`, `${timeOffEnd}:00+05:00`, timeOffReason.trim());
+      if (added.overlapping_visits > 0) {
+        const n = added.overlapping_visits;
+        toast.warning(`Time off added, but ${n} booked ${n === 1 ? "visit is" : "visits are"} still in it. Cancel ${n === 1 ? "it" : "them"} if you can't attend.`);
+      } else toast.success("Time off added. Those hours are hidden from patients.");
       setTimeOffStart("");
       setTimeOffEnd("");
       setTimeOffReason("");
@@ -117,7 +119,8 @@ function DoctorWorkspace({ user }: { user: User }) {
     }
   }
 
-  async function updateStatus(appointment: Appointment, status: AppointmentStatus, label: string) {
+  async function updateStatus(appointment: Appointment, status: AppointmentStatus) {
+    const label = { confirmed: "confirmed", completed: "marked completed", no_show: "marked no-show", cancelled: "cancelled", pending: "updated" }[status];
     if (status === "cancelled" || status === "no_show") {
       const ok = await confirm({
         title: status === "cancelled" ? `Cancel ${appointment.patient_name ?? "this patient"}'s visit?` : "Mark as no-show?",
@@ -139,9 +142,14 @@ function DoctorWorkspace({ user }: { user: User }) {
     }
   }
 
-  const count = (status: AppointmentStatus) => appointments.filter((a) => a.status === status).length;
-  const pendingCount = count("pending");
-  const visible = appointments.filter((a) => (filter === "all" ? true : a.status === filter));
+  const byStart = (a: Appointment, b: Appointment) => a.starts_at.localeCompare(b.starts_at);
+  const standing = useMemo(() => appointments.filter((a) => a.status !== "cancelled"), [appointments]);
+  const counts = useMemo(() => countByDay(standing.map((a) => clinicDayOf(a.starts_at))), [standing]);
+  const today = clinicTodayIso();
+  const dayVisits = standing.filter((a) => clinicDayOf(a.starts_at) === day).sort(byStart);
+  const waiting = appointments.filter((a) => a.status === "pending" && isUpcoming(a)).sort(byStart);
+  const unclosed = appointments.filter((a) => (a.status === "confirmed" || a.status === "pending") && hasStarted(a) && !isUpcoming(a)).sort(byStart);
+  const pendingCount = waiting.length;
   const firstName = user.full_name.replace(/^Dr\.?\s+/i, "").split(/\s+/)[0];
 
   return (
@@ -164,76 +172,38 @@ function DoctorWorkspace({ user }: { user: User }) {
       <StatStrip
         loading={loading}
         items={[
-          { label: "Waiting to confirm", value: pendingCount, tone: "primary" },
-          { label: "Confirmed", value: count("confirmed") },
-          { label: "Completed", value: count("completed") },
+          { label: "Today", value: counts.get(today) ?? 0, tone: "primary" },
+          { label: "Waiting to confirm", value: pendingCount },
+          { label: "To close", value: unclosed.length },
         ]}
       />
 
       <section id="appointments" aria-labelledby="visits-title">
-        <SectionHeading
-          id="visits-title"
-          title="Visits"
-          description="Times are clinic time, Asia/Karachi."
-          action={
-            <Segmented
-              label="Show visits"
-              options={[["all", "All"], ["pending", "To confirm"], ["confirmed", "Confirmed"], ["completed", "Completed"]] as const}
-              value={filter}
-              onChange={setFilter}
-            />
-          }
-        />
+        <SectionHeading id="visits-title" title="Your day" description="Visits in order, with the free time between them. Clinic time, Asia/Karachi." />
 
         {loading ? (
-          <Skeleton className="h-48" />
-        ) : visible.length ? (
-          <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl bg-surface">
-            {visible.map((appointment) => {
-              const busy = updatingId === appointment.id;
-              return (
-                <li key={appointment.id} className="flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:px-6 sm:py-5">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h3 className="text-base font-semibold text-foreground">{appointment.patient_name ?? "Patient"}</h3>
-                      <StatusBadge status={appointment.status} />
-                    </div>
-                    <p className="mt-1 text-sm tabular-nums text-muted-foreground">{formatDateTime(appointment.starts_at)}</p>
-                    {appointment.reason && <p className="mt-1 max-w-xl text-sm text-foreground">{appointment.reason}</p>}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {appointment.status === "pending" && (
-                      <Button size="sm" disabled={busy} onClick={() => void updateStatus(appointment, "confirmed", "confirmed")}>
-                        <Check size={14} aria-hidden="true" />
-                        Confirm
-                      </Button>
-                    )}
-                    {appointment.status === "confirmed" && (
-                      <>
-                        <Button size="sm" disabled={busy} onClick={() => void updateStatus(appointment, "completed", "marked completed")}>
-                          Mark completed
-                        </Button>
-                        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void updateStatus(appointment, "no_show", "marked no-show")}>
-                          No-show
-                        </Button>
-                      </>
-                    )}
-                    {(appointment.status === "pending" || appointment.status === "confirmed") && (
-                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void updateStatus(appointment, "cancelled", "cancelled")}>
-                        Cancel
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <Skeleton className="h-[28rem]" />
         ) : (
-          <EmptyState
-            title={filter === "all" ? "No visits booked yet" : "Nothing in this view"}
-            body="Patients book against your weekly hours. New requests show up here to confirm."
-          />
+          <div className="grid gap-10 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:gap-8">
+            {(waiting.length > 0 || unclosed.length > 0) && (
+              <div className="space-y-6 xl:order-2">
+                <Queue title="Waiting for you" visits={waiting} busyId={updatingId} onChange={(visit, status) => void updateStatus(visit, status)} onOpenDay={setDay} />
+                <Queue title="Finished, not closed" visits={unclosed} busyId={updatingId} onChange={(visit, status) => void updateStatus(visit, status)} onOpenDay={setDay} />
+              </div>
+            )}
+            <div className={waiting.length || unclosed.length ? "min-w-0" : "min-w-0 xl:col-span-2"}>
+              <DayStrip day={day} onChange={setDay} counts={counts} />
+              <div className="mt-6" key={day}>
+                <DayAgenda
+                  visits={dayVisits}
+                  isToday={day === today}
+                  busyId={updatingId}
+                  onChange={(visit, status) => void updateStatus(visit, status)}
+                  empty={<EmptyState title={`Nothing booked on ${formatMediumDay(day)}`} body="Patients book against your weekly hours. Pick a day with visits above, or check your hours below." />}
+                />
+              </div>
+            </div>
+          </div>
         )}
       </section>
 
@@ -314,5 +284,39 @@ function DoctorWorkspace({ user }: { user: User }) {
         </div>
       </section>
     </WorkspaceShell>
+  );
+}
+
+const QUEUE_LENGTH = 4;
+
+function Queue({ title, visits, busyId, onChange, onOpenDay }: { title: string; visits: Appointment[]; busyId: number | null; onChange: (visit: Appointment, status: AppointmentStatus) => void; onOpenDay: (day: string) => void }) {
+  const [all, setAll] = useState(false);
+  if (!visits.length) return null;
+  const shown = all ? visits : visits.slice(0, QUEUE_LENGTH);
+  return (
+    <div className="rounded-3xl bg-[#dce9f4] p-4 sm:p-5">
+      <h3 className="px-1 text-lg font-semibold tracking-tight text-foreground">
+        {title} <span className="tabular-nums text-muted-foreground">{visits.length}</span>
+      </h3>
+      <ul className="mt-3 space-y-2">
+        {shown.map((visit) => (
+          <li key={visit.id} className="rounded-2xl bg-white p-4">
+            <p className="text-base font-semibold text-foreground">{visit.patient_name ?? "Patient"}</p>
+            <button type="button" onClick={() => onOpenDay(clinicDayOf(visit.starts_at))} className="mt-0.5 cursor-pointer text-left text-base tabular-nums text-primary underline-offset-4 hover:underline">
+              {formatMediumDay(clinicDayOf(visit.starts_at))}, {formatTime(visit.starts_at)}
+            </button>
+            {visit.reason && <p className="mt-1 text-sm text-foreground">{visit.reason}</p>}
+            <div className="mt-3">
+              <VisitActions visit={visit} busy={busyId === visit.id} onChange={onChange} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {visits.length > QUEUE_LENGTH && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-2 min-h-11 cursor-pointer px-1 text-sm font-semibold text-primary hover:underline">
+          {all ? "Show fewer" : `Show all ${visits.length}`}
+        </button>
+      )}
+    </div>
   );
 }

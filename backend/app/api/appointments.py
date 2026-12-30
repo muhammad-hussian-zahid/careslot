@@ -1,14 +1,15 @@
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.dependencies import get_current_user, require_roles
 from app.models import Appointment, AppointmentEvent, DoctorProfile, User
-from app.schemas import AppointmentCreate, AppointmentEventOut, AppointmentOut, AppointmentStatusUpdate
+from app.schemas import AppointmentCreate, AppointmentEventOut, AppointmentOut, AppointmentStatus, AppointmentStatusUpdate
 from app.services.appointments import (
     book_appointment,
     cancel_appointment,
@@ -22,7 +23,7 @@ from app.services.idempotency import (
     compute_request_hash,
     release_idempotency_key,
 )
-from app.services.slots import ACTIVE_STATUSES
+from app.services.slots import ACTIVE_STATUSES, as_utc
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -34,6 +35,25 @@ def _appointment_query():
     )
 
 
+def _page(
+    db: Session,
+    query: Select[tuple[Appointment]],
+    *,
+    starts_from: datetime | None,
+    starts_before: datetime | None,
+    order: Literal["asc", "desc"],
+    page: int,
+    page_size: int,
+) -> list[Appointment]:
+    if starts_from is not None:
+        query = query.where(Appointment.starts_at >= as_utc(starts_from))
+    if starts_before is not None:
+        query = query.where(Appointment.starts_at < as_utc(starts_before))
+    # The id breaks ties so pages never repeat or skip a visit.
+    ordering = (Appointment.starts_at.asc(), Appointment.id.asc()) if order == "asc" else (Appointment.starts_at.desc(), Appointment.id.desc())
+    return list(db.scalars(query.order_by(*ordering).offset((page - 1) * page_size).limit(page_size)).all())
+
+
 def _require_doctor_profile(user: User) -> DoctorProfile:
     if user.doctor_profile is None:
         raise HTTPException(409, "Doctor profile is missing")
@@ -42,9 +62,12 @@ def _require_doctor_profile(user: User) -> DoctorProfile:
 
 @router.get("", response_model=list[AppointmentOut])
 def list_appointments(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=10_000),
     page_size: int = Query(default=20, ge=1, le=100),
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: AppointmentStatus | None = Query(default=None, alias="status"),
+    starts_from: datetime | None = None,
+    starts_before: datetime | None = None,
+    order: Literal["asc", "desc"] = "desc",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[Appointment]:
@@ -56,7 +79,7 @@ def list_appointments(
         query = query.where(Appointment.doctor_id == profile.id)
     if status_filter:
         query = query.where(Appointment.status == status_filter)
-    return list(db.scalars(query.order_by(Appointment.starts_at.desc()).offset((page - 1) * page_size).limit(page_size)).all())
+    return _page(db, query, starts_from=starts_from, starts_before=starts_before, order=order, page=page, page_size=page_size)
 
 
 @router.post("", response_model=AppointmentOut, status_code=status.HTTP_201_CREATED)
@@ -130,8 +153,8 @@ def reschedule(
         existing = get_appointment(db, appointment_id)
         if existing.patient_id != user.id:
             raise HTTPException(404, "Appointment not found")
-        starts_at = existing.starts_at if existing.starts_at.tzinfo else existing.starts_at.replace(tzinfo=UTC)
-        if starts_at - datetime.now(UTC) < timedelta(hours=2):
+        db.refresh(existing, attribute_names=["status"], with_for_update=True)
+        if as_utc(existing.starts_at) - datetime.now(UTC) < timedelta(hours=2):
             raise HTTPException(409, "Appointments cannot be rescheduled within 2 hours")
         if existing.status not in ACTIVE_STATUSES:
             raise HTTPException(409, "Appointment is not active")
@@ -175,12 +198,17 @@ def reschedule(
 
 @router.get("/admin/all", response_model=list[AppointmentOut])
 def all_appointments(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=10_000),
     page_size: int = Query(default=50, ge=1, le=100),
+    starts_from: datetime | None = None,
+    starts_before: datetime | None = None,
+    order: Literal["asc", "desc"] = "desc",
     user: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ) -> list[Appointment]:
-    return list(db.scalars(_appointment_query().order_by(Appointment.starts_at.desc()).offset((page - 1) * page_size).limit(page_size)).all())
+    return _page(
+        db, _appointment_query(), starts_from=starts_from, starts_before=starts_before, order=order, page=page, page_size=page_size
+    )
 
 
 @router.patch("/admin/{appointment_id}", response_model=AppointmentOut)

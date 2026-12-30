@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
@@ -31,7 +32,7 @@ export default function DoctorsPage() {
     const current = ++requestId.current;
     setLoading(true);
     setError("");
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ page_size: "100" });
     if (searchValue.trim()) params.set("search", searchValue.trim());
     if (specialtyValue) params.set("specialty_id", specialtyValue);
     if (updateUrl) {
@@ -65,7 +66,8 @@ export default function DoctorsPage() {
 
   return (
     <div className="min-h-[80svh] bg-background">
-      <section className="mx-auto max-w-7xl px-5 pt-12 sm:px-8 lg:pt-20">
+      <section className="mx-auto grid max-w-7xl gap-8 px-5 pt-10 sm:px-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-stretch lg:gap-12 lg:pt-10">
+        <div className="min-w-0 self-center">
         <h1 className="text-[clamp(2.75rem,7.5vw,6.5rem)] font-semibold leading-[0.96] tracking-[-0.055em] text-foreground">
           <span className="hero-line-mask">
             <span className="hero-line-inner">Find a doctor</span>
@@ -108,6 +110,10 @@ export default function DoctorsPage() {
               className="mt-4"
             />
           )}
+        </div>
+        </div>
+        <div className="relative hidden min-h-[380px] overflow-hidden rounded-3xl bg-[#0d4c7a] lg:block">
+          <Image src="/images/care-checkup.jpg" alt="A doctor smiling as she talks with a patient across her desk" fill priority sizes="(min-width: 1024px) 38vw, 1px" className="photo-drift-hero object-cover object-[40%_30%]" />
         </div>
       </section>
 

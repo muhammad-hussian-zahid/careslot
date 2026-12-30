@@ -34,6 +34,11 @@ export interface DaySlots {
   slots: Slot[];
 }
 
+export interface DoctorOpenings {
+  doctor_id: number;
+  days: DaySlots[];
+}
+
 export interface Appointment {
   id: number;
   doctor_id: number;

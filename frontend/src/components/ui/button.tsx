@@ -5,17 +5,17 @@ import { ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "group/button relative inline-flex cursor-pointer select-none items-center justify-center gap-2.5 whitespace-nowrap rounded-full text-sm font-semibold transition-[color,background-color,border-color,transform,box-shadow] duration-300 ease-expo active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45",
+  "group/button btn-fill relative isolate inline-flex overflow-hidden cursor-pointer select-none items-center justify-center gap-2.5 whitespace-nowrap rounded-full text-sm font-semibold transition-[color,background-color,border-color,transform,box-shadow] duration-300 ease-expo active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-[#00111e]",
-        secondary: "bg-secondary text-foreground hover:bg-[#d3e2ee]",
+        default: "bg-primary text-primary-foreground [--fill:#00111e]",
+        secondary: "bg-secondary text-foreground [--fill:#cfe1ef]",
         outline: "border border-border bg-card text-foreground hover:border-primary hover:text-primary",
         ghost: "text-muted-foreground hover:bg-secondary hover:text-foreground",
         destructive: "bg-red-50 text-red-800 hover:bg-red-100",
-        danger: "bg-red-700 text-white hover:bg-red-800",
-        light: "bg-white text-foreground hover:bg-primary hover:text-primary-foreground",
+        danger: "bg-red-700 text-white [--fill:#7f1d1d]",
+        light: "bg-white text-foreground [--fill:#4bbedd]",
       },
       size: { default: "h-11 px-5", lg: "h-12 px-6 text-[15px]", sm: "h-9 px-4 text-[13px]", icon: "size-11 p-0" },
     },

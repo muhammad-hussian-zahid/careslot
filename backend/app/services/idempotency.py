@@ -40,6 +40,12 @@ def claim_idempotency_key(
         raise HTTPException(422, "Idempotency-Key must be between 1 and 128 characters")
 
     now = datetime.now(UTC)
+    # Expired keys can never be replayed; clearing them here keeps the table bounded without a scheduled job.
+    db.execute(
+        delete(IdempotencyRecord)
+        .where(IdempotencyRecord.user_id == user_id, IdempotencyRecord.expires_at <= now)
+        .execution_options(synchronize_session=False)
+    )
     record = IdempotencyRecord(
         user_id=user_id,
         scope=scope,

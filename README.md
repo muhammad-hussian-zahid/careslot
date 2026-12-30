@@ -76,6 +76,8 @@ The development seed creates these demo accounts:
 
 All three accounts share a development-only password that is hard-coded in `backend/scripts/seed.py` and has appeared in repository history. Do not use these accounts or this password in a public deployment. Re-running the seed only creates missing accounts; it does not rotate existing passwords. The admin account in any already-seeded database must be disabled or have its password rotated before that database is exposed.
 
+To fill the clinic for a demo, run `python scripts/add_sample_doctors.py` from `backend/` after the seed. It adds two sample doctors to each seeded specialty, skips any that exist, and prints a random password for the new accounts (set `SAMPLE_DOCTOR_PASSWORD` to choose one). These doctors are fictional: do not add them to a production database.
+
 ## Environment Variables
 
 | Variable | Service | Description |
@@ -85,8 +87,11 @@ All three accounts share a development-only password that is hard-coded in `back
 | `ACCESS_TOKEN_MINUTES` | Backend | Access-token lifetime; defaults to 15 |
 | `REFRESH_TOKEN_DAYS` | Backend | Refresh-token lifetime; defaults to 14 |
 | `FRONTEND_ORIGIN` | Backend | Exact allowed browser origin for CORS |
-| `ENVIRONMENT` | Backend | Runtime environment name |
+| `ENVIRONMENT` | Backend | Runtime environment name; `production` refuses weak JWT secrets at startup |
+| `CLINIC_TIMEZONE` | Backend | Clinic timezone; defaults to `Asia/Karachi`, which the frontend also assumes |
 | `BACKEND_API_URL` | Frontend | Server-side FastAPI URL used by the Next.js BFF |
+| `PROXY_SHARED_SECRET` | Both | Optional shared value; when it matches, the API rate-limits by the browser IP the BFF forwards. Without it, all visitors share the BFF's limit |
+| `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | Frontend | Cookie lifetimes; keep equal to the backend values |
 
 Do not expose database credentials or `JWT_SECRET` to the frontend. `.env` files are ignored by Git; commit only `.env.example` files.
 

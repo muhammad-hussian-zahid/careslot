@@ -16,10 +16,13 @@ const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 type Context = { params: Promise<{ path: string[] }> };
 type TokenPair = { access_token: string; refresh_token: string; user: unknown };
 
-/** Concurrent 401s that carry the same refresh token share one rotation instead of racing. */
-const inflightRefresh = new Map<string, Promise<TokenPair | null>>();
+/** "rejected" means the API refused the token; "unavailable" is a hiccup that must not sign the user out. */
+type RefreshResult = TokenPair | "rejected" | "unavailable";
 
-function refreshTokens(refresh: string, request: NextRequest): Promise<TokenPair | null> {
+/** Concurrent 401s that carry the same refresh token share one rotation instead of racing. */
+const inflightRefresh = new Map<string, Promise<RefreshResult>>();
+
+function refreshTokens(refresh: string, request: NextRequest): Promise<RefreshResult> {
   const existing = inflightRefresh.get(refresh);
   if (existing) return existing;
   const pending = fetch(`${backend}/api/v1/auth/refresh`, {
@@ -28,8 +31,11 @@ function refreshTokens(refresh: string, request: NextRequest): Promise<TokenPair
     body: JSON.stringify({ refresh_token: refresh }),
     cache: "no-store",
   })
-    .then(async (response) => (response.ok ? ((await response.json()) as TokenPair) : null))
-    .catch(() => null)
+    .then(async (response): Promise<RefreshResult> => {
+      if (response.ok) return (await response.json()) as TokenPair;
+      return response.status === 401 ? "rejected" : "unavailable";
+    })
+    .catch((): RefreshResult => "unavailable")
     .finally(() => {
       // Keep the result briefly so requests that arrive just after rotation reuse it.
       setTimeout(() => inflightRefresh.delete(refresh), 5_000);
@@ -75,10 +81,22 @@ function isCrossSite(request: NextRequest): boolean {
   }
 }
 
-async function proxy(request: NextRequest, context: Context): Promise<NextResponse> {
-  const { path } = await context.params;
-  const pathName = path.join("/");
+/** The API being down is reported as JSON the UI can explain, and signing out still works. */
+async function handler(request: NextRequest, context: Context): Promise<NextResponse> {
+  const pathName = (await context.params).path.join("/");
+  try {
+    return await proxy(request, pathName);
+  } catch {
+    if (pathName === "auth/logout" && request.method === "POST" && !isCrossSite(request)) {
+      const response = new NextResponse(null, { status: 204 });
+      clearSessionCookies(response);
+      return response;
+    }
+    return errorResponse(502, "upstream_unavailable", "CareSlot is not responding right now. Please try again in a moment.");
+  }
+}
 
+async function proxy(request: NextRequest, pathName: string): Promise<NextResponse> {
   if (!ALLOWED_PREFIXES.some((prefix) => pathName === prefix.replace(/\/$/, "") || pathName.startsWith(prefix))) {
     return errorResponse(404, "not_found", "Not found");
   }
@@ -97,14 +115,16 @@ async function proxy(request: NextRequest, context: Context): Promise<NextRespon
     if (me.ok) return NextResponse.json({ user: await me.json() });
     if (me.status === 401 && refresh) {
       const tokens = await refreshTokens(refresh, request);
-      if (tokens) {
+      if (typeof tokens === "object") {
         const response = NextResponse.json({ user: tokens.user });
         setSessionCookies(response, tokens);
         return response;
       }
+      if (tokens === "unavailable") return errorResponse(503, "session_unavailable", "Your session couldn't be checked. Please try again.");
     }
+    if (me.status !== 401) return errorResponse(503, "session_unavailable", "Your session couldn't be checked. Please try again.");
     const response = NextResponse.json({ user: null });
-    if (me.status === 401) clearSessionCookies(response);
+    clearSessionCookies(response);
     return response;
   }
 
@@ -113,8 +133,14 @@ async function proxy(request: NextRequest, context: Context): Promise<NextRespon
 
   let upstream = await forward(request, pathName, isAuth ? undefined : access, body);
   let rotated: TokenPair | null = null;
+  let refreshRejected = false;
   if (upstream.status === 401 && refresh && !isAuth) {
-    rotated = await refreshTokens(refresh, request);
+    const result = await refreshTokens(refresh, request);
+    if (result === "unavailable" && pathName !== "auth/logout") {
+      return errorResponse(503, "session_unavailable", "Your session couldn't be checked. Please try again.");
+    }
+    refreshRejected = result === "rejected";
+    if (typeof result === "object") rotated = result;
     if (rotated) upstream = await forward(request, pathName, rotated.access_token, body);
   }
 
@@ -137,7 +163,7 @@ async function proxy(request: NextRequest, context: Context): Promise<NextRespon
     headers: { "Content-Type": upstream.headers.get("Content-Type") ?? "application/json" },
   });
   if (rotated) setSessionCookies(response, rotated);
-  else if (upstream.status === 401 && refresh) clearSessionCookies(response);
+  else if (refreshRejected) clearSessionCookies(response);
   return response;
 }
 
@@ -158,8 +184,8 @@ function forward(request: NextRequest, pathName: string, token?: string, body?: 
   });
 }
 
-export const GET = proxy;
-export const POST = proxy;
-export const PUT = proxy;
-export const PATCH = proxy;
-export const DELETE = proxy;
+export const GET = handler;
+export const POST = handler;
+export const PUT = handler;
+export const PATCH = handler;
+export const DELETE = handler;

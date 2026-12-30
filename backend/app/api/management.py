@@ -1,7 +1,7 @@
-from datetime import UTC
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,7 @@ from app.schemas import (
     TimeOffOut,
 )
 from app.services.appointments import transition_appointment_status
-from app.services.slots import validate_availability_rules
+from app.services.slots import ACTIVE_STATUSES, validate_availability_rules
 
 router = APIRouter(tags=["management"])
 
@@ -68,6 +68,16 @@ def deactivate_doctor(doctor_id: int, db: Session = Depends(get_db), _: User = D
     profile = db.get(DoctorProfile, doctor_id)
     if profile is None:
         raise HTTPException(404, "Doctor not found")
+    upcoming = db.scalar(
+        select(func.count(Appointment.id)).where(
+            Appointment.doctor_id == doctor_id,
+            Appointment.status.in_(ACTIVE_STATUSES),
+            Appointment.starts_at > datetime.now(UTC),
+        )
+    )
+    if upcoming:
+        # Deactivating would leave patients holding visits with a doctor who can no longer sign in.
+        raise HTTPException(409, f"This doctor still has {upcoming} upcoming visit{'s' if upcoming != 1 else ''}. Cancel them first.")
     profile.user.is_active = False
     db.commit()
 
@@ -149,7 +159,16 @@ def add_time_off(payload: TimeOffInput, db: Session = Depends(get_db), user: Use
     db.add(item)
     db.commit()
     db.refresh(item)
-    return {"id": item.id}
+    # Time off only hides open slots; visits already booked in it stay booked, so tell the doctor about them.
+    overlapping = db.scalar(
+        select(func.count(Appointment.id)).where(
+            Appointment.doctor_id == profile.id,
+            Appointment.status.in_(ACTIVE_STATUSES),
+            Appointment.starts_at < item.ends_at,
+            Appointment.ends_at > item.starts_at,
+        )
+    )
+    return {"id": item.id, "overlapping_visits": overlapping or 0}
 
 
 @router.get("/doctor/time-off", response_model=list[TimeOffOut])

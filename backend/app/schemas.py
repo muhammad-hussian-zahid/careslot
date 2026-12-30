@@ -16,6 +16,15 @@ def _as_utc(value: datetime) -> datetime:
 UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 
+def _wall_clock(value: time) -> time:
+    if value.tzinfo is not None:
+        raise ValueError("Use clinic-local times without a UTC offset")
+    return value
+
+
+ClinicTime = Annotated[time, AfterValidator(_wall_clock)]
+
+
 class UserCreate(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=160)
@@ -24,11 +33,12 @@ class UserCreate(BaseModel):
 
 class LoginInput(BaseModel):
     email: EmailStr
-    password: str
+    # Bounded so an oversized password cannot tie up the hashing worker.
+    password: str = Field(max_length=128)
 
 
 class RefreshInput(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(max_length=2048)
 
 
 class UserOut(BaseModel):
@@ -55,18 +65,18 @@ class SpecialtyOut(BaseModel):
 
 class SpecialtyCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
-    description: str = ""
+    description: str = Field(default="", max_length=300)
 
 
 class AvailabilityRuleInput(BaseModel):
     weekday: int = Field(ge=0, le=6)
-    start_time: time
-    end_time: time
+    start_time: ClinicTime
+    end_time: ClinicTime
 
 
 class DoctorCreate(UserCreate):
     specialty_id: int
-    bio: str = ""
+    bio: str = Field(default="", max_length=2000)
     consultation_minutes: int = Field(default=30, ge=10, le=180)
     availability_rules: list[AvailabilityRuleInput] = Field(min_length=1)
 
@@ -84,7 +94,7 @@ class DoctorOut(BaseModel):
 class TimeOffInput(BaseModel):
     starts_at: datetime
     ends_at: datetime
-    reason: str = ""
+    reason: str = Field(default="", max_length=250)
 
 
 class TimeOffOut(BaseModel):
@@ -126,6 +136,11 @@ class SlotOut(BaseModel):
 class DaySlotsOut(BaseModel):
     day: date
     slots: list[SlotOut]
+
+
+class DoctorOpeningsOut(BaseModel):
+    doctor_id: int
+    days: list[DaySlotsOut]
 
 
 class AppointmentEventOut(BaseModel):

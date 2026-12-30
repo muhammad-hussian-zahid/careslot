@@ -167,10 +167,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </div>
 
         <SlotWindow
-          src="/images/clinic-consult-desk.jpg"
-          alt="A doctor in a white coat with a stethoscope, listening at her desk"
+          src={registering ? "/images/clinic-stethoscope.jpg" : "/images/clinic-scrubs.jpg"}
+          alt={registering ? "A smiling doctor in a white coat putting on her stethoscope" : "A smiling doctor in blue scrubs with a stethoscope"}
           sizes="(min-width: 1024px) 50vw, 100vw"
-          imageClassName="object-[50%_30%]"
+          imageClassName={registering ? "object-[50%_20%]" : "object-[50%_20%] [scale:1.16] [translate:7%_4%]"}
           className="hidden min-h-[640px] rounded-3xl border-4 border-primary md:col-span-6 md:grid lg:col-span-7"
         >
           <p className="flex h-full items-end p-5 text-[clamp(1.25rem,2.2vw,2rem)] font-semibold leading-[1.1] tracking-[-0.035em] text-[#00111e]">
