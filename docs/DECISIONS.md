@@ -1,6 +1,6 @@
 # CareSlot Decisions
 
-- Supabase is only the managed PostgreSQL host. SQLAlchemy connects from FastAPI; the frontend never uses Supabase credentials, SDKs, Auth, generated APIs, or RLS.
+- Supabase is only the managed PostgreSQL host. SQLAlchemy connects from FastAPI; the frontend never uses Supabase credentials, SDKs, Auth, or generated APIs. Row level security is on for every table with no policies, so Supabase's public `anon` and `authenticated` roles can read nothing; FastAPI connects as the table owner and is not restricted. New tables must enable it in their migration.
 - `Asia/Karachi` is the single clinic timezone. Weekly rules are local wall-clock `time` values; appointment and time-off instants use timezone-aware UTC timestamps. Slot responses and inputs use ISO 8601 instants.
 - New patient bookings start as `pending`; doctors or admins can confirm them. Only `pending` and `confirmed` appointments reserve a time range.
 - PostgreSQL enforces provider overlap with `btree_gist` plus a partial GiST exclusion constraint over `[starts_at, ends_at)`. Adjacent appointments may touch at an endpoint without conflicting. The API also checks current availability for a clear conflict response and translates database integrity conflicts to HTTP 409.
