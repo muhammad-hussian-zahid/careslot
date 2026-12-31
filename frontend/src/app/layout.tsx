@@ -4,6 +4,7 @@ import Script from "next/script";
 import { Toaster } from "sonner";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
+import { AssistantLauncher } from "@/components/assistant/launcher";
 import { ConfirmProvider } from "@/components/confirm-dialog";
 import "./globals.css";
 
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             {children}
           </main>
           <SiteFooter />
+          <AssistantLauncher />
         </ConfirmProvider>
         <Toaster theme="light" position="top-right" offset={{ top: 86, right: 24 }} mobileOffset={{ top: 82 }} richColors className="site-toaster" />
       </body>

@@ -10,7 +10,7 @@ const accessMaxAge = Number(process.env.ACCESS_TOKEN_MINUTES ?? 15) * 60;
 const refreshMaxAge = Number(process.env.REFRESH_TOKEN_DAYS ?? 14) * 24 * 60 * 60;
 
 /** Only these API areas are reachable through the browser-facing proxy. */
-const ALLOWED_PREFIXES = ["auth/", "specialties", "doctors", "appointments", "doctor/", "admin/"];
+const ALLOWED_PREFIXES = ["auth/", "specialties", "doctors", "appointments", "doctor/", "admin/", "assistant/"];
 const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 type Context = { params: Promise<{ path: string[] }> };
@@ -128,13 +128,17 @@ async function proxy(request: NextRequest, pathName: string): Promise<NextRespon
     return response;
   }
 
+  // The assistant also answers visitors, so the API can't tell an expired session from no session by itself.
+  // Renew it first, and carry on as a visitor when it can't be renewed.
+  const worksSignedOut = pathName.startsWith("assistant/");
   const isAuth = ["auth/login", "auth/register", "auth/refresh"].includes(pathName);
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
 
-  let upstream = await forward(request, pathName, isAuth ? undefined : access, body);
+  const renewFirst = worksSignedOut && !access && Boolean(refresh);
+  let upstream = renewFirst ? null : await forward(request, pathName, isAuth ? undefined : access, body);
   let rotated: TokenPair | null = null;
   let refreshRejected = false;
-  if (upstream.status === 401 && refresh && !isAuth) {
+  if ((!upstream || upstream.status === 401) && refresh && !isAuth) {
     const result = await refreshTokens(refresh, request);
     if (result === "unavailable" && pathName !== "auth/logout") {
       return errorResponse(503, "session_unavailable", "Your session couldn't be checked. Please try again.");
@@ -142,7 +146,9 @@ async function proxy(request: NextRequest, pathName: string): Promise<NextRespon
     refreshRejected = result === "rejected";
     if (typeof result === "object") rotated = result;
     if (rotated) upstream = await forward(request, pathName, rotated.access_token, body);
+    else if (worksSignedOut && refreshRejected) upstream = await forward(request, pathName, undefined, body);
   }
+  if (!upstream) return errorResponse(503, "session_unavailable", "Your session couldn't be checked. Please try again.");
 
   if (isAuth && upstream.ok) {
     const tokens = (await upstream.json()) as TokenPair;

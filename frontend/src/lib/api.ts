@@ -1,5 +1,5 @@
 import { clinicMidnight, clinicTodayIso } from "@/lib/format";
-import type { ApiError, Appointment, AppointmentEvent, DaySlots, Doctor, DoctorOpenings, Slot, Specialty, TimeOff, User } from "@/lib/types";
+import type { ApiError, Appointment, AppointmentEvent, AssistantReply, AssistantToolReply, AssistantTurn, DaySlots, DoneCard, Doctor, DoctorOpenings, Slot, Specialty, TimeOff, User } from "@/lib/types";
 
 /** An API failure with its HTTP status, so callers can react to 401/403 without parsing messages. */
 export class RequestError extends Error {
@@ -114,5 +114,11 @@ export const api = {
   deactivateDoctor: (id: number) => request<void>(`/admin/doctors/${id}`, json("DELETE")),
   doctorAvailability: (id: number) => request<{ weekday: number; start_time: string; end_time: string }[]>(`/admin/doctors/${id}/availability`),
   updateDoctorAvailability: (id: number, rules: { weekday: number; start_time: string; end_time: string }[]) => request<void>(`/admin/doctors/${id}/availability`, json("PUT", rules)),
+  assistantChat: (messages: AssistantTurn[], pending: string | null) => request<AssistantReply>("/assistant/chat", json("POST", { messages, pending })),
+  assistantSlot: (doctor_id: number, starts_at: string) => request<AssistantReply>("/assistant/slot", json("POST", { doctor_id, starts_at })),
+  assistantConfirm: (proposal: string) => request<Pick<DoneCard, "action" | "visit">>("/assistant/confirm", json("POST", { proposal })),
+  assistantCall: () => request<{ token: string; max_seconds: number }>("/assistant/call", json("POST")),
+  assistantTool: (name: string, args: Record<string, unknown>, pending: string | null) =>
+    request<AssistantToolReply>("/assistant/tool", json("POST", { name, args, pending })),
   deleteSpecialty: (id: number) => request<void>(`/admin/specialties/${id}`, json("DELETE")),
 };

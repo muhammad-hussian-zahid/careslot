@@ -78,6 +78,15 @@ All three accounts share a development-only password that is hard-coded in `back
 
 To fill the clinic for a demo, run `python scripts/add_sample_doctors.py` from `backend/` after the seed. It adds two sample doctors to each seeded specialty, skips any that exist, and prints a random password for the new accounts (set `SAMPLE_DOCTOR_PASSWORD` to choose one). These doctors are fictional: do not add them to a production database.
 
+## AI booking assistant
+
+Patients can book, move and cancel visits by chat or by a voice call from any page, in English or Urdu. Set `GEMINI_API_KEY` in `backend/.env` to turn it on; without it the rest of the site works as before.
+
+- Chat runs in FastAPI (`app/api/assistant.py`). Calls connect the browser straight to Gemini Live with a single-use token whose instructions are locked by the API, so the key never leaves the server.
+- The assistant only has the tools in `app/services/assistant.py`, which use the same booking services and permissions as the website. It can prepare a change, but the patient must confirm it in a later message, aloud, or with the button.
+- Calls need HTTPS (or `localhost`) because browsers block the microphone otherwise.
+- **Before real patients use it**, turn on billing for the key and set a spending limit. On the free tier Google may review conversations. Also set `PROXY_SHARED_SECRET` in both env files, or all visitors share one daily limit.
+
 ## Environment Variables
 
 | Variable | Service | Description |

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { LogOut, Menu, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { User } from "@/lib/types";
+import { onAppEvent } from "@/lib/events";
 import { cn } from "@/lib/utils";
 import { Button, ButtonArrow } from "@/components/ui/button";
 import { workspacePath } from "@/components/use-session";
@@ -37,13 +38,17 @@ export function SiteHeader() {
 
   useEffect(() => {
     let active = true;
-    api
-      .session()
-      .then((me) => active && setUser(me))
-      .catch(() => active && setUser(null));
+    const check = () =>
+      api
+        .session()
+        .then((me) => active && setUser(me))
+        .catch(() => active && setUser(null));
+    void check();
     setMenuOpen(false);
+    const stop = onAppEvent("session", check);
     return () => {
       active = false;
+      stop();
     };
   }, [pathname]);
 

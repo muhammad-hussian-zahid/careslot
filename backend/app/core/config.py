@@ -21,6 +21,17 @@ class Settings(BaseSettings):
     # Shared with the Next.js BFF. When set, the API trusts the client IP the BFF forwards in
     # X-Forwarded-For (for rate limiting) only on requests carrying this secret. Empty = never trust it.
     proxy_shared_secret: str = ""
+    # Booking assistant. Without a key the assistant endpoints answer 503 and the rest of the API is unaffected.
+    gemini_api_key: str = ""
+    assistant_chat_model: str = "gemini-3.5-flash-lite"
+    # Used when the first model is overloaded or out of quota. Empty = no second try.
+    assistant_chat_fallback_model: str = "gemini-3.1-flash-lite"
+    assistant_voice_model: str = "gemini-4-live"
+    assistant_voice_name: str = "Kore"
+    # Per signed-in user, or per IP address for visitors.
+    assistant_messages_per_day: int = 100
+    assistant_calls_per_day: int = 20
+    assistant_call_seconds: int = 300
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode="after")

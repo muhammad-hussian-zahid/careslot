@@ -73,3 +73,47 @@ export interface TimeOff {
   ends_at: string;
   reason: string;
 }
+
+export interface AssistantTurn {
+  role: "user" | "assistant";
+  text: string;
+  /** What the cards under an assistant message showed, sent back so "the second one" makes sense. */
+  note?: string;
+}
+
+export interface OpeningsCard {
+  type: "openings";
+  doctors: { doctor_id: number; doctor_name: string; specialty_name: string; days: { day: string; slots: string[] }[] }[];
+}
+
+/** A change the assistant prepared. Nothing happens until the patient confirms `token`. */
+export interface ProposalCard {
+  type: "proposal";
+  action: "book" | "reschedule" | "cancel";
+  token: string;
+  doctor_name: string;
+  specialty_name: string;
+  starts_at: string;
+  previous_starts_at?: string;
+}
+
+export interface DoneCard {
+  type: "done";
+  action: ProposalCard["action"];
+  visit: Appointment;
+}
+
+export type AssistantCard = OpeningsCard | ProposalCard | DoneCard | { type: "visits"; visits: Appointment[] } | { type: "emergency" } | { type: "sign_in" };
+
+export interface AssistantReply {
+  text: string;
+  note: string;
+  cards: AssistantCard[];
+  pending: string | null;
+}
+
+export interface AssistantToolReply {
+  result: Record<string, unknown>;
+  cards: AssistantCard[];
+  pending: string | null;
+}

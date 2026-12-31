@@ -14,3 +14,8 @@
 - Slots can be viewed and booked up to 365 days ahead.
 - Time off hides open slots but never cancels booked visits; the API returns how many it overlaps so the doctor can act on them.
 - `GET /doctors/openings` returns open slots for many doctors in one request, so the home page and directory do not make one call per doctor.
+- The AI assistant never writes to the database directly. Its `prepare_*` tools return a signed 15-minute proposal, and only a separate confirmation carries it out through the normal booking code. The proposal id is the idempotency key, so a repeated yes cannot book twice.
+- A typed yes only confirms the proposal from the assistant's previous message, and never one prepared in the same turn. On a call, the browser also requires the caller to have spoken after the read-back.
+- Chats and calls are not stored by CareSlot. The browser holds the conversation and sends recent turns with each message.
+- The emergency notice in chat is also triggered by keywords, so it does not depend on the model alone.
+- A chat reply that names a doctor or time without a lookup is sent back to the model once, because the model sometimes offered times it had not checked.

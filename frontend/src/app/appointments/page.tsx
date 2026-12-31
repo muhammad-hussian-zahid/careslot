@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, CalendarDays, CalendarPlus, History, Plus, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
+import { onAppEvent } from "@/lib/events";
 import { api, errorMessage } from "@/lib/api";
 import {
   addDaysIso,
@@ -77,6 +78,8 @@ function PatientAppointments() {
 
   useEffect(() => {
     void load();
+    // The assistant can book, move or cancel a visit while this page is open.
+    return onAppEvent("visits", () => void load());
   }, []);
 
   async function cancel(appointment: Appointment) {

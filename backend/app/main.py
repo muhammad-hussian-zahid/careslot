@@ -13,7 +13,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import appointments, auth, doctors, management
+from app.api import appointments, assistant, auth, doctors, management
 from app.core.config import settings
 from app.core.database import get_db
 
@@ -96,3 +96,4 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(doctors.router, prefix="/api/v1")
 app.include_router(appointments.router, prefix="/api/v1")
 app.include_router(management.router, prefix="/api/v1")
+app.include_router(assistant.router, prefix="/api/v1")
